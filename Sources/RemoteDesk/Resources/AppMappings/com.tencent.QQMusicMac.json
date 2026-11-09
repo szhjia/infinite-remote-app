@@ -1,0 +1,21 @@
+{
+    "actions": {
+        "ok": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 49, "modifiers": [], "keyName": "Space"}}},
+        "left": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 123, "modifiers": ["shift", "command"], "keyName": "←"}}},
+        "right": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 124, "modifiers": ["shift", "command"], "keyName": "→"}}},
+        "up": {"qqMusic": {"_0": "up"}},
+        "down": {"qqMusic": {"_0": "down"}},
+        "left-double": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 123, "modifiers": ["command"], "keyName": "←"}}},
+        "right-double": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 124, "modifiers": ["command"], "keyName": "→"}}},
+        "up-long": {"qqMusic": {"_0": "up"}},
+        "down-long": {"qqMusic": {"_0": "down"}},
+        "back": {"qqMusic": {"_0": "back"}},
+        "menu": {"qqMusic": {"_0": "menu"}},
+        "menu-long": {"appSwitcher": {}}
+    },
+    "browsing": {
+        "left": {"qqMusic": {"_0": "sidebar"}},
+        "right": {"qqMusic": {"_0": "tracks"}},
+        "ok": {"qqMusic": {"_0": "playSelection"}}
+    }
+}

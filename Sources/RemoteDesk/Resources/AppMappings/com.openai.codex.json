@@ -1,0 +1,7 @@
+{
+    "voice": { "chatGPTDraft": {} },
+    "up": { "codexConversation": { "_0": "scrollUp" } },
+    "up-long": { "codexConversation": { "_0": "scrollUp" } },
+    "down": { "codexConversation": { "_0": "scrollDown" } },
+    "down-long": { "codexConversation": { "_0": "scrollDown" } }
+}

@@ -561,7 +561,7 @@ struct KeyMappingEditor: View {
 
     private func actionLabel(_ action: AgentAction) -> String {
         switch action {
-        case let .shortcut(keys): keys.label
+        case let .shortcut(keys), let .heldShortcut(keys): keys.label
         case let .systemShortcut(keys): keys.label
         default: action.title
         }
@@ -605,12 +605,14 @@ private extension AgentAction {
         case .openApp: "app"
         case .openFinder: "folder"
         case .openLink: "link"
-        case .shortcut, .systemShortcut: "command"
+        case .shortcut, .heldShortcut, .systemShortcut: "command"
         case .foregroundKey: "keyboard"
         case .chatBar: "text.bubble"
         case .nextAgent, .appSwitcher: "rectangle.on.rectangle"
         case .dictation, .chatGPTDraft, .systemDictation, .voiceShortcut: "mic"
         case .finder: "arrow.up.and.down.and.arrow.left.and.right"
+        case .qqMusic: "music.note.list"
+        case .videoNavigation: "play.rectangle"
         case .codexConversation(.scrollUp): "arrow.up"
         case .codexConversation(.scrollDown): "arrow.down"
         case .codexConversation(.sendTranscript): "paperplane"

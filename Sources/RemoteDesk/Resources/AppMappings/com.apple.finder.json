@@ -1,0 +1,18 @@
+{
+    "up": { "finder": { "_0": "up" } },
+    "up-double": { "finder": { "_0": "pageUp" } },
+    "up-long": { "finder": { "_0": "up" } },
+    "down": { "finder": { "_0": "down" } },
+    "down-double": { "finder": { "_0": "pageDown" } },
+    "down-long": { "finder": { "_0": "down" } },
+    "left": { "finder": { "_0": "left" } },
+    "left-double": { "finder": { "_0": "sidebar" } },
+    "left-long": { "finder": { "_0": "left" } },
+    "right": { "finder": { "_0": "right" } },
+    "right-double": { "finder": { "_0": "content" } },
+    "right-long": { "finder": { "_0": "right" } },
+    "ok": { "finder": { "_0": "open" } },
+    "ok-double": { "finder": { "_0": "contextMenu" } },
+    "menu": { "appSwitcher": {} },
+    "back": { "finder": { "_0": "escape" } }
+}

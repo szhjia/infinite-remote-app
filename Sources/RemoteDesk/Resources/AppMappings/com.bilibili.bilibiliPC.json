@@ -1,0 +1,42 @@
+{
+    "actions": {
+        "ok": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 49, "modifiers": [], "keyName": "Space"}}},
+        "left": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 123, "modifiers": [], "keyName": "←"}}},
+        "right": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 124, "modifiers": [], "keyName": "→"}}},
+        "up": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 19, "modifiers": ["shift"], "keyName": "2"}}},
+        "down": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 18, "modifiers": ["shift"], "keyName": "1"}}},
+        "left-double": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 33, "modifiers": [], "keyName": "["}}},
+        "right-double": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 30, "modifiers": [], "keyName": "]"}}},
+        "up-double": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 126, "modifiers": [], "keyName": "↑"}}},
+        "down-double": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 125, "modifiers": [], "keyName": "↓"}}},
+        "right-long": {"heldShortcut": {"_0": {"platform": "macOS", "keyCode": 124, "modifiers": [], "keyName": "→"}}},
+        "ok-long": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 3, "modifiers": [], "keyName": "F"}}},
+        "back-long": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 0, "modifiers": [], "keyName": "A"}}}
+    },
+    "pages": [
+        {
+            "host": "bilipc.bilibili.com",
+            "path": "/index.html",
+            "fragmentPrefix": "/page/home",
+            "videoLinkHost": "bilibili.com",
+            "videoLinkPathPrefix": "/video/BV",
+            "actions": {
+                "menu": {"videoNavigation": {"_0": "nextTitle"}},
+                "menu-long": {"appSwitcher": {}},
+                "right": {"videoNavigation": {"_0": "nextTitle"}},
+                "down": {"videoNavigation": {"_0": "nextTitle"}},
+                "left": {"videoNavigation": {"_0": "previousTitle"}},
+                "up": {"videoNavigation": {"_0": "previousTitle"}},
+                "ok": {"videoNavigation": {"_0": "openTitle"}}
+            }
+        },
+        {
+            "host": "bilipc.bilibili.com",
+            "path": "/player.html",
+            "actions": {
+                "ok-double": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 2, "modifiers": [], "keyName": "D"}}},
+                "back": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 53, "modifiers": [], "keyName": "Esc"}}}
+            }
+        }
+    ]
+}

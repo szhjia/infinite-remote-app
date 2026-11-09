@@ -1,0 +1,38 @@
+{
+    "actions": {
+        "ok": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 49, "modifiers": [], "keyName": "Space"}}},
+        "left": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 123, "modifiers": [], "keyName": "←"}}},
+        "right": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 124, "modifiers": [], "keyName": "→"}}},
+        "up": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 126, "modifiers": [], "keyName": "↑"}}},
+        "down": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 125, "modifiers": [], "keyName": "↓"}}},
+        "left-double": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 123, "modifiers": ["option"], "keyName": "←"}}},
+        "right-double": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 124, "modifiers": ["option"], "keyName": "→"}}}
+    },
+    "pages": [
+        {
+            "host": "iku.youku.com",
+            "path": "/ku/webhome",
+            "windowTitle": "优酷-热门独播剧集综艺电影在线观看-为好内容全力以赴",
+            "videoLinkHost": "v.youku.com",
+            "videoLinkPathPrefix": "/video",
+            "actions": {
+                "menu": {"videoNavigation": {"_0": "nextTitle"}},
+                "menu-long": {"appSwitcher": {}},
+                "right": {"videoNavigation": {"_0": "nextTitle"}},
+                "down": {"videoNavigation": {"_0": "nextTitle"}},
+                "left": {"videoNavigation": {"_0": "previousTitle"}},
+                "up": {"videoNavigation": {"_0": "previousTitle"}},
+                "ok": {"videoNavigation": {"_0": "openTitle"}}
+            }
+        },
+        {
+            "host": "iku.youku.com",
+            "path": "/video",
+            "actions": {
+                "ok-long": {"videoNavigation": {"_0": "fullScreen"}},
+                "back": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 53, "modifiers": [], "keyName": "Esc"}}},
+                "back-long": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 13, "modifiers": ["command"], "keyName": "W"}}}
+            }
+        }
+    ]
+}

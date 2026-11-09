@@ -157,6 +157,9 @@ struct RemoteDefinition {
                 return false
             })
             && layout.keys.allSatisfy { key in
+            if case .heldShortcut = actions[key.id] { return false }
+            if case .heldShortcut = actions[key.doubleSlot] { return false }
+            if case let .heldShortcut(shortcut) = actions[key.holdSlot], shortcut.platform != "macOS" { return false }
             let variants = [actions[key.doubleSlot], actions[key.holdSlot]].compactMap { $0 }
             guard !variants.contains(where: \.isVoiceTrigger) else { return false }
             guard let primary = actions[key.id], primary.isVoiceTrigger else { return true }

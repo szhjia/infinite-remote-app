@@ -228,7 +228,9 @@ final class FinderNavigation {
 
     private func mark(_ row: AXUIElement, in area: AXUIElement) throws {
         _ = action("AXScrollToVisible", on: row)
-        guard let rowRect = frame(row), let areaRect = frame(area) else { throw Failure.unavailable }
+        guard let rowRect = Accessibility.frame(row), let areaRect = Accessibility.frame(area) else {
+            throw Failure.unavailable
+        }
         let visible = rowRect.intersection(areaRect)
         guard !visible.isEmpty, let primary = NSScreen.screens.first else { throw Failure.unavailable }
         let panel = highlight ?? NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
@@ -262,7 +264,8 @@ final class FinderNavigation {
 
     private func click(_ item: AXUIElement, in area: AXUIElement, button: CGMouseButton,
                        context: ForegroundContext) throws {
-        guard context.matches(.current()), let itemFrame = frame(item), let areaFrame = frame(area) else {
+        guard context.matches(.current()), let itemFrame = Accessibility.frame(item),
+              let areaFrame = Accessibility.frame(area) else {
             throw Failure.unavailable
         }
         let visible = itemFrame.intersection(areaFrame)
@@ -298,21 +301,10 @@ final class FinderNavigation {
     }
 
     private func isVisible(_ element: AXUIElement, in area: AXUIElement) -> Bool {
-        guard let rect = frame(element), let viewport = frame(area) else { return false }
+        guard let rect = Accessibility.frame(element), let viewport = Accessibility.frame(area) else { return false }
         return rect.intersects(viewport)
     }
 
-    private func frame(_ element: AXUIElement) -> CGRect? {
-        func read<T>(_ attribute: String, type: AXValueType, into output: inout T) -> Bool {
-            guard let raw = Accessibility.value(element, attribute), CFGetTypeID(raw) == AXValueGetTypeID() else { return false }
-            return withUnsafeMutablePointer(to: &output) { AXValueGetValue(raw as! AXValue, type, $0) }
-        }
-        var point = CGPoint.zero
-        var size = CGSize.zero
-        guard read(kAXPositionAttribute, type: .cgPoint, into: &point),
-              read(kAXSizeAttribute, type: .cgSize, into: &size), size.width > 0, size.height > 0 else { return nil }
-        return CGRect(origin: point, size: size)
-    }
 }
 
 extension FinderCommand {

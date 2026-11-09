@@ -1,0 +1,31 @@
+{
+    "actions": {
+        "ok": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 49, "modifiers": [], "keyName": "Space"}}},
+        "left": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 123, "modifiers": [], "keyName": "←"}}},
+        "right": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 124, "modifiers": [], "keyName": "→"}}},
+        "up": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 126, "modifiers": [], "keyName": "↑"}}},
+        "down": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 125, "modifiers": [], "keyName": "↓"}}},
+        "right-double": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 124, "modifiers": ["option"], "keyName": "→"}}}
+    },
+    "pages": [
+        {
+            "host": "localwebapp.iqiyi.com",
+            "path": "/mac.html",
+            "actions": {
+                "ok": {"foregroundKey": {"_0": {"platform": "macOS", "keyCode": 36, "modifiers": [], "keyName": "Return"}}}
+            }
+        },
+        {
+            "host": "localwebapp.iqiyi.com",
+            "path": "/player_mac.html",
+            "actions": {
+                "menu": {"videoNavigation": {"_0": "nextEpisode"}},
+                "left-double": {"videoNavigation": {"_0": "previousEpisode"}},
+                "right-double": {"videoNavigation": {"_0": "nextEpisode"}},
+                "ok-long": {"videoNavigation": {"_0": "fullScreen"}},
+                "back": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 53, "modifiers": [], "keyName": "Esc"}}},
+                "back-long": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 13, "modifiers": ["command"], "keyName": "W"}}}
+            }
+        }
+    ]
+}

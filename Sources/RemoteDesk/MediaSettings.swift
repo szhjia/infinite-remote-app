@@ -20,7 +20,7 @@ final class MediaSettings {
         var id: String { candidate.id }
     }
 
-    static let builtIn: [Candidate] = [
+    static let builtIn: [Candidate] = ([
         .init(id: "com.apple.Music", name: "Apple Music"),
         .init(id: "com.apple.TV", name: "Apple TV"),
         .init(id: "com.spotify.client", name: "Spotify", webURL: URL(string: "https://open.spotify.com/")),
@@ -28,14 +28,14 @@ final class MediaSettings {
         .init(id: "web.netflix", name: "Netflix", webURL: URL(string: "https://www.netflix.com/")),
         .init(id: "web.disneyplus", name: "Disney+", webURL: URL(string: "https://www.disneyplus.com/")),
         .init(id: "com.tencent.QQMusicMac", name: L10n.tr("QQ 音乐")),
-        .init(id: "com.youku.mac", name: L10n.tr("优酷")),
+        .init(id: BuiltinAppMapping.youkuBundleID, name: L10n.tr("优酷")),
         .init(id: "com.iqiyi.player", name: L10n.tr("爱奇艺")),
         .init(id: "com.tencent.tenvideo", name: L10n.tr("腾讯视频")),
         .init(id: "com.netease.163music", name: L10n.tr("网易云音乐")),
         .init(id: "com.bilibili.bilibiliPC", name: L10n.tr("哔哩哔哩")),
         .init(id: "com.colliderli.iina", name: "IINA"),
         .init(id: "com.apple.QuickTimePlayerX", name: "QuickTime Player")
-    ]
+    ] as [Candidate]).filter { BuiltinAppMapping.isEnabled(for: $0.id) }
 
     private let defaults: UserDefaults
     private(set) var selectedIDs: [String]
@@ -44,14 +44,17 @@ final class MediaSettings {
     private static let selectionKey = "RemoteDesk.mediaSelection"
     private static let customKey = "RemoteDesk.mediaCustomApps"
     private static let orderKey = "RemoteDesk.mediaCandidateOrder"
-    private static let defaultIDs = ["com.tencent.QQMusicMac", "com.youku.mac", "com.iqiyi.player", "com.tencent.tenvideo"]
+    private static let defaultIDs = ["com.tencent.QQMusicMac", BuiltinAppMapping.youkuBundleID, "com.iqiyi.player", "com.tencent.tenvideo"]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        selectedIDs = defaults.stringArray(forKey: Self.selectionKey) ?? Self.defaultIDs
+        let savedSelection = defaults.stringArray(forKey: Self.selectionKey) ?? Self.defaultIDs
             .filter { AgentRunner.appURL(AppTarget(bundleID: $0, path: nil)) != nil }
-        custom = defaults.data(forKey: Self.customKey)
+        let savedCustom = defaults.data(forKey: Self.customKey)
             .flatMap { try? JSONDecoder().decode([Candidate].self, from: $0) } ?? []
+        custom = savedCustom
+        let customIDs = Set(savedCustom.map(\.id))
+        selectedIDs = savedSelection.filter { BuiltinAppMapping.isEnabled(for: $0) || customIDs.contains($0) }
         candidateOrder = defaults.stringArray(forKey: Self.orderKey) ?? []
     }
 

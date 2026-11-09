@@ -32,4 +32,16 @@ enum Accessibility {
     static func press(_ element: AXUIElement) -> Bool {
         AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
     }
+
+    static func frame(_ element: AXUIElement) -> CGRect? {
+        func read<T>(_ attribute: String, type: AXValueType, into output: inout T) -> Bool {
+            guard let raw = value(element, attribute), CFGetTypeID(raw) == AXValueGetTypeID() else { return false }
+            return withUnsafeMutablePointer(to: &output) { AXValueGetValue(raw as! AXValue, type, $0) }
+        }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard read(kAXPositionAttribute, type: .cgPoint, into: &point),
+              read(kAXSizeAttribute, type: .cgSize, into: &size), size.width > 0, size.height > 0 else { return nil }
+        return CGRect(origin: point, size: size)
+    }
 }

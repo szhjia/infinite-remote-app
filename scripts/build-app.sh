@@ -23,6 +23,8 @@ mkdir -p "$staged_app/Contents/MacOS" "$staged_app/Contents/Resources" "$staged_
 ditto "$build_dir/Infinite Remote_RemoteDesk.bundle" "$staged_app/Contents/Resources/Infinite Remote_RemoteDesk.bundle"
 # Incremental SwiftPM outputs can retain removed resources. Never ship legacy models.
 rm -rf "$staged_app/Contents/Resources/Infinite Remote_RemoteDesk.bundle/RemoteModels"
+# Youku's experimental preset is for development builds only.
+rm -f "$staged_app/Contents/Resources/Infinite Remote_RemoteDesk.bundle/AppMappings/com.youku.mac.json"
 install -m 755 "$bin" "$staged_app/Contents/MacOS/RemoteDesk"
 install -m 644 scripts/RemoteDesk.icns "$staged_app/Contents/Resources/RemoteDesk.icns"
 install -m 644 scripts/Info.plist "$staged_app/Contents/Info.plist"

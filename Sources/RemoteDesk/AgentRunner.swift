@@ -82,7 +82,7 @@ enum AgentRunner {
         case .volumeUp, .volumeDown:
             try SystemActions.changeVolume(up: action == .volumeUp)
         case .mediaChooser, .appSwitcher, .dictation, .openLink, .chatBar, .nextAgent,
-             .codexConversation, .chatGPTDraft, .systemDictation, .voiceShortcut:
+             .codexConversation, .chatGPTDraft, .systemDictation, .voiceShortcut, .heldShortcut, .qqMusic, .videoNavigation:
             throw Failure.unsupportedAction
         }
     }
@@ -122,12 +122,20 @@ enum AgentRunner {
     }
 
     static func postVoiceEdge(_ shortcut: KeyboardShortcut, down: Bool) throws {
+        try postEdge(shortcut, down: down, pid: nil)
+    }
+
+    static func postShortcutEdge(_ shortcut: KeyboardShortcut, down: Bool, pid: pid_t) throws {
+        try postEdge(shortcut, down: down, pid: pid)
+    }
+
+    private static func postEdge(_ shortcut: KeyboardShortcut, down: Bool, pid: pid_t?) throws {
         guard shortcut.platform == "macOS", CGPreflightPostEventAccess() else { throw Failure.permission }
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: shortcut.keyCode, keyDown: down) else {
             throw Failure.unsupportedAction
         }
         event.flags = flags(for: shortcut)
-        postRemoteEvent(event, pid: nil)
+        postRemoteEvent(event, pid: pid)
     }
 
     static func post(keyCode: UInt16, flags: CGEventFlags, pid: pid_t?) throws {

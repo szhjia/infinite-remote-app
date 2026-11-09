@@ -1,7 +1,6 @@
 import Foundation
 import Darwin
 import IOKit.hidsystem
-import RemoteCore
 
 /// The event service can suppress OS key delivery while IOHIDDevice keeps
 /// delivering the original reports. Never take over a pre-existing user map.
@@ -20,9 +19,6 @@ final class RemoteKeyboardMap {
         }
     }
 
-    private static let usages: [UInt64] = [
-        0x28, 0x29, 0x3E, 0x4A, 0x4F, 0x50, 0x51, 0x52, 0x65, 0x66, 0x80, 0x81, 0xF1
-    ]
     private static let property = "UserKeyMapping" as CFString
     private let recoveryURL: URL
     private var eventClient: IOHIDEventSystemClient?
@@ -33,21 +29,15 @@ final class RemoteKeyboardMap {
         self.recoveryURL = recoveryURL
     }
 
-    static func covers(_ input: InputCode, preservingNativeF5: Bool = false) -> Bool {
-        guard let usage = input.keyboardUsage, let usage = UInt64(exactly: usage) else { return false }
-        return (!preservingNativeF5 || !input.isKeyboardF5) && usages.contains(usage)
-    }
-
     func isActive(at location: UInt32) -> Bool {
         guard let active, active.ownership.location == location,
               let current = IOHIDServiceClientCopyProperty(active.service, Self.property) else { return false }
         return CFEqual(current, active.ownership.mapping)
     }
 
-    func capture(at location: UInt32, preservingNativeF5: Bool) -> Bool {
+    func capture(at location: UInt32, usages: [UInt64]) -> Bool {
         guard lock() else { return false }
         defer { if active == nil { unlock() } }
-        let usages = preservingNativeF5 ? Self.usages.filter { $0 != 0x3E } : Self.usages
         if active?.ownership.usages == usages, isActive(at: location) { return true }
         let services = matchingServices()
         guard restore(using: services) else { return false }

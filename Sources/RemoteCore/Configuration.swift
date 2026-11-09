@@ -107,6 +107,7 @@ public enum AgentAction: Codable, Equatable, Sendable {
     case openFinder
     case openLink(String)
     case shortcut(KeyboardShortcut)
+    case heldShortcut(KeyboardShortcut)
     case chatBar
     case nextAgent
     case dictation
@@ -122,6 +123,8 @@ public enum AgentAction: Codable, Equatable, Sendable {
     case mediaChooser
     case appSwitcher
     case finder(FinderCommand)
+    case qqMusic(QQMusicCommand)
+    case videoNavigation(VideoNavigationCommand)
     case codexConversation(CodexConversationCommand)
     case chatGPTDraft
     case systemDictation
@@ -138,6 +141,23 @@ public enum AgentAction: Codable, Equatable, Sendable {
         if case .voiceShortcut(.weType, _) = self { return true }
         return false
     }
+
+    public var repeatsWhileHeld: Bool {
+        switch self {
+        case let .finder(command): command.repeatsWhileHeld
+        case .qqMusic(.up), .qqMusic(.down): true
+        default: false
+        }
+    }
+}
+
+public enum QQMusicCommand: String, Codable, Sendable {
+    case menu, up, down, sidebar, tracks, playSelection, back
+}
+
+public enum VideoNavigationCommand: String, Codable, Sendable {
+    case nextTitle, previousTitle, openTitle, fullScreen
+    case nextEpisode, previousEpisode
 }
 
 public enum CodexConversationCommand: String, Codable, Sendable {
@@ -222,7 +242,7 @@ public struct AgentProfile: Identifiable, Codable, Equatable, Sendable {
 }
 
 public struct Configuration: Codable, Equatable, Sendable {
-    public static let currentVersion = 12
+    public static let currentVersion = 13
     public var version = Self.currentVersion
     public var activeAgentID = AgentProfile.defaults.id
     public var activeAgentIDsByModel: [String: String]?
@@ -240,14 +260,19 @@ public struct Configuration: Codable, Equatable, Sendable {
     public init() {}
 
     public mutating func upgradeLegacy(installedModelIDs: Set<String> = []) {
-        if (9...11).contains(version) {
+        if (9...12).contains(version) {
+            for index in agents.indices where agents[index].modelID == "xiaomi-2-pro"
+                && agents[index].target?.bundleID != AppTarget.finder.bundleID
+                && agents[index].actions["menu"] == .appSwitcher {
+                agents[index].actions.removeValue(forKey: "menu")
+            }
             if version < 11 {
                 defaultVoiceByModel = defaultVoiceByModel?.filter { !$0.value.isRemovedVoiceBinding }
                 for index in agents.indices {
                     agents[index].actions = agents[index].actions.filter { !$0.value.isRemovedVoiceBinding }
                 }
             }
-            if let defaults = defaultVoiceByModel {
+            if version < 12, let defaults = defaultVoiceByModel {
                 // The legacy editor saved a dictionary even after clearing its last binding.
                 // Missing entries in an existing dictionary previously meant no default action.
                 let disabled = installedModelIDs.subtracting(defaults.keys)

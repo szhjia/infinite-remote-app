@@ -20,6 +20,7 @@ let package = Package(
         ], resources: [
             .process("Resources/CommandBridge.xcassets"),
             .process("Resources/Localization"),
+            .copy("Resources/AppMappings"),
             .copy("Resources/LICENSE-Tabler.txt")
         ]),
         .testTarget(name: "RemoteCoreTests", dependencies: ["RemoteCore"]),

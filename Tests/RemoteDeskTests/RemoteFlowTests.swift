@@ -524,7 +524,7 @@ func xiaomiButtonsWorkWithoutLearningAndUseTheSavedAction() async throws {
     var openedSwitcher = false
     model.onSwitchApps = { openedSwitcher = true }
     press(0x65)
-    #expect(openedSwitcher)
+    #expect(!openedSwitcher)
 
     model.setAction(.showDesktop, for: "plus")
     #expect(model.hasConfigurationChanges)
@@ -554,7 +554,7 @@ func xiaomiChooserStaysOpenAfterOnePressWithMultipleHIDReports(usage: Int) {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let model = fixtureRemoteModel(hid: input, storeURL: directory.appending(path: "configuration.json"),
-                            runAction: { _, _ in })
+                                   foregroundApp: .finder, runAction: { _, _ in })
     model.refreshPermissions()
     var visible = false
     var toggles = 0
@@ -645,7 +645,8 @@ func xiaomiDirectionsRouteOneSwitcherMovePerPhysicalPress() throws {
     let package = try #require(Bundle.module.url(forResource: "xiaomi-2-pro", withExtension: nil,
                                                 subdirectory: "Fixtures/Packages"))
     _ = try catalog.install(package, configuredSlotsByModel: [:])
-    let model = fixtureRemoteModel(hid: input, storeURL: directory.appending(path: "configuration.json")) { action, _ in
+    let model = fixtureRemoteModel(hid: input, storeURL: directory.appending(path: "configuration.json"),
+                                   foregroundApp: .finder) { action, _ in
         Issue.record("Unexpected action while switching apps: \(action)")
     }
     model.refreshPermissions()
@@ -687,7 +688,8 @@ func mediaAndRunningAppChoosersConsumeNavigationBeforeConfiguredActions() throws
     defer { try? FileManager.default.removeItem(at: directory) }
     let input = InputFixture(devices: [device])
     input.state = .listening
-    let model = fixtureRemoteModel(hid: input, storeURL: directory.appending(path: "configuration.json")) { action, _ in
+    let model = fixtureRemoteModel(hid: input, storeURL: directory.appending(path: "configuration.json"),
+                                   foregroundApp: .finder) { action, _ in
         Issue.record("Unexpected action while selecting media: \(action)")
     }
     model.refreshPermissions()

@@ -48,12 +48,13 @@ func fixtureRemoteModel(hid: any RemoteInputSource, storeURL: URL,
                         powerHoldDelay: Duration = .milliseconds(600),
                         doubleClickDelay: Duration = .milliseconds(300),
                         gestureNow: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
+                        foregroundApp: AppTarget = .chatGPT,
                         runAction: @escaping @MainActor (AgentAction, AppTarget?) async throws -> Void) -> RemoteModel {
     seedInstalledLegacyModel(in: storeURL.deletingLastPathComponent().appending(path: "RemoteModels"))
     let model = RemoteModel(hid: hid, storeURL: storeURL, dictation: dictation, permissions: permissions,
                             powerHoldDelay: powerHoldDelay, doubleClickDelay: doubleClickDelay, gestureNow: gestureNow,
-                            foreground: { .init(bundleID: AppTarget.chatGPT.bundleID, pid: 123) }, runAction: runAction)
-    model.selectEditingApp(.chatGPT)
+                            foreground: { .init(bundleID: foregroundApp.bundleID, pid: 123) }, runAction: runAction)
+    model.selectEditingApp(foregroundApp)
     return model
 }
 
@@ -65,6 +66,7 @@ func legacyModelProfile(_ profile: AgentProfile) -> AgentProfile {
     if profile.id == AgentProfile.defaults.id {
         profile.name = L10n.tr("默认配置")
         profile.actions["home"] = .openFinder
+        profile.actions.removeValue(forKey: "menu")
         profile.actions["voice"] = .chatGPTDraft
         profile.actions["up"] = .codexConversation(.scrollUp)
         profile.actions["up-long"] = .codexConversation(.scrollUp)

@@ -1,0 +1,44 @@
+{
+    "ok": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 49, "modifiers": [], "keyName": "Space" } }
+    },
+    "left": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 123, "modifiers": ["option", "command"], "keyName": "←" } }
+    },
+    "right": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 124, "modifiers": ["option", "command"], "keyName": "→" } }
+    },
+    "up": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 126, "modifiers": ["command"], "keyName": "↑" } }
+    },
+    "down": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 125, "modifiers": ["command"], "keyName": "↓" } }
+    },
+    "left-double": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 123, "modifiers": ["command"], "keyName": "←" } }
+    },
+    "right-double": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 124, "modifiers": ["command"], "keyName": "→" } }
+    },
+    "left-long": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 123, "modifiers": ["shift", "command"], "keyName": "←" } }
+    },
+    "right-long": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 124, "modifiers": ["shift", "command"], "keyName": "→" } }
+    },
+    "up-double": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 124, "modifiers": ["option"], "keyName": "→" } }
+    },
+    "down-double": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 123, "modifiers": ["option"], "keyName": "←" } }
+    },
+    "up-long": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 126, "modifiers": ["shift", "command"], "keyName": "↑" } }
+    },
+    "down-long": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 125, "modifiers": ["shift", "command"], "keyName": "↓" } }
+    },
+    "ok-long": {
+        "shortcut": { "_0": { "platform": "macOS", "keyCode": 37, "modifiers": ["command"], "keyName": "L" } }
+    }
+}

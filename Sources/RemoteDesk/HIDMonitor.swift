@@ -11,6 +11,25 @@ enum InputMonitorState: Equatable {
     case ambiguous
 }
 
+enum RemoteKeyboardCapture: Equatable {
+    case off, full, exceptF5, systemKeys
+
+    var mappedUsages: [UInt64] {
+        let known: [UInt64] = [0x28, 0x29, 0x3E, 0x4A, 0x4F, 0x50, 0x51, 0x52, 0x65, 0x66, 0x80, 0x81, 0xF1]
+        switch self {
+        case .off: return []
+        case .full: return known
+        case .exceptF5: return known.filter { $0 != 0x3E }
+        case .systemKeys: return [0x4A, 0x66]
+        }
+    }
+
+    func maps(_ input: InputCode) -> Bool {
+        guard let usage = input.keyboardUsage, let usage = UInt64(exactly: usage) else { return false }
+        return mappedUsages.contains(usage)
+    }
+}
+
 @MainActor
 protocol RemoteInputSource: AnyObject {
     var onDevices: ([DeviceID]) -> Void { get set }
@@ -19,8 +38,7 @@ protocol RemoteInputSource: AnyObject {
     var onAmbiguousDevices: (Set<DeviceID>) -> Void { get set }
     var selectedDevice: DeviceID? { get set }
     var selectedBluetoothIdentifier: UUID? { get }
-    var wantsExclusiveKeyboard: Bool { get set }
-    var preservesNativeF5: Bool { get set }
+    var keyboardCapture: RemoteKeyboardCapture { get set }
     var onKeyboardCapture: (Bool) -> Void { get set }
     func captures(_ input: InputCode, from origin: RemoteInputOrigin?) -> Bool
     func refresh() -> InputMonitorState
@@ -28,8 +46,8 @@ protocol RemoteInputSource: AnyObject {
 
 extension RemoteInputSource {
     var selectedBluetoothIdentifier: UUID? { nil }
-    var wantsExclusiveKeyboard: Bool { get { false } set {} }
-    var preservesNativeF5: Bool { get { false } set {} }
+    var keyboardCapture: RemoteKeyboardCapture { get { .off } set {} }
+    var preservesNativeF5: Bool { keyboardCapture == .exceptF5 }
     var onKeyboardCapture: (Bool) -> Void { get { { _ in } } set {} }
     func captures(_ input: InputCode, from origin: RemoteInputOrigin?) -> Bool { false }
 }
@@ -53,21 +71,16 @@ final class HIDMonitor: RemoteInputSource {
     var onEvent: (DeviceID, RemoteInputEvent) -> Void = { _, _ in }
     var onAmbiguousDevices: (Set<DeviceID>) -> Void = { _ in }
     var onKeyboardCapture: (Bool) -> Void = { _ in }
-    var wantsExclusiveKeyboard = false {
+    var keyboardCapture: RemoteKeyboardCapture = .off {
         didSet {
-            if oldValue != wantsExclusiveKeyboard { updateListening() }
-        }
-    }
-    var preservesNativeF5 = false {
-        didSet {
-            if oldValue != preservesNativeF5, heldF5.isEmpty { updateListening() }
+            if oldValue != keyboardCapture { updateListening() }
         }
     }
     var selectedDevice: DeviceID? {
         didSet {
             guard oldValue != selectedDevice else { return }
             edges = .init()
-            heldF5.removeAll()
+            heldKeyboardKeys.removeAll()
             updateListening()
         }
     }
@@ -90,8 +103,8 @@ final class HIDMonitor: RemoteInputSource {
     private var attemptedExclusive: Set<UInt64> = []
     private let keyMap: RemoteKeyboardMap
     private var mappedKeyboard: UInt64?
-    private var heldF5: Set<RemoteInputOrigin> = []
-    private var passesNativeF5 = false
+    private var heldKeyboardKeys: Set<RemoteInputOrigin> = []
+    private var appliedCapture: RemoteKeyboardCapture = .off
     private var edges = InputEdges<UInt64>()
 
     init(recoveryURL: URL) {
@@ -120,7 +133,7 @@ final class HIDMonitor: RemoteInputSource {
         guard let origin else { return false }
         if exclusiveEndpoints.contains(origin.endpoint) { return true }
         guard mappedKeyboard == origin.endpoint,
-              RemoteKeyboardMap.covers(input, preservingNativeF5: passesNativeF5),
+              appliedCapture.maps(input),
               let location = endpoints[origin.endpoint]?.location else { return false }
         if keyMap.isActive(at: UInt32(truncatingIfNeeded: location)) { return true }
         mappedKeyboard = nil
@@ -157,8 +170,8 @@ final class HIDMonitor: RemoteInputSource {
     }
 
     private func updateListening() {
-        // Keep the same delivery path for both edges of a physical F5 press.
-        if heldF5.isEmpty { passesNativeF5 = preservesNativeF5 }
+        // Changing capture while a key is held can drop its native key-up.
+        if heldKeyboardKeys.isEmpty || keyboardCapture == .off { appliedCapture = keyboardCapture }
         let ambiguous = selectedDevice.map(ambiguousDevices.contains) ?? false
         let selected = hasPermission && !ambiguous ? endpoints.filter { $0.value.identity == selectedDevice } : [:]
         // Only try seizure for the keyboard services of the known 2 Pro, never for
@@ -167,10 +180,9 @@ final class HIDMonitor: RemoteInputSource {
             entry.identity.vendor == 0x2717 && entry.identity.product == 0x32B8
                 && IOHIDDeviceConformsTo(entry.device, 1, 6) ? id : nil
         })
-        let requested = wantsExclusiveKeyboard ? keyboard : []
-        let seizable = passesNativeF5 ? Set<UInt64>() : requested
-        attemptedExclusive.formIntersection(requested)
-        if passesNativeF5 { attemptedExclusive.subtract(exclusiveEndpoints) }
+        let requested = appliedCapture == .off ? [] : keyboard
+        let seizable = appliedCapture == .full ? requested : []
+        attemptedExclusive.formIntersection(seizable)
         for id in opened.keys.filter({
             selected[$0] == nil || exclusiveEndpoints.contains($0) && !seizable.contains($0)
                 || seizable.contains($0) && !attemptedExclusive.contains($0)
@@ -234,12 +246,12 @@ final class HIDMonitor: RemoteInputSource {
         mappedKeyboard = nil
         if !seized, requested.count == 1, let id = requested.first, opened[id] != nil,
            let location = endpoints[id]?.location,
-           keyMap.capture(at: UInt32(truncatingIfNeeded: location), preservingNativeF5: passesNativeF5) {
+           keyMap.capture(at: UInt32(truncatingIfNeeded: location), usages: appliedCapture.mappedUsages) {
             mappedKeyboard = id
         } else {
             keyMap.restore()
         }
-        onKeyboardCapture(seized || mappedKeyboard != nil)
+        onKeyboardCapture(seized || (mappedKeyboard != nil && appliedCapture != .systemKeys))
     }
 
     private func closeEndpoint(_ id: UInt64) {
@@ -249,7 +261,8 @@ final class HIDMonitor: RemoteInputSource {
         IOHIDDeviceRegisterInputValueCallback(device, nil, nil)
         IOHIDDeviceClose(device, IOOptionBits(exclusive ? kIOHIDOptionsTypeSeizeDevice : kIOHIDOptionsTypeNone))
         edges.remove(endpoint: id)
-        heldF5 = heldF5.filter { $0.endpoint != id }
+        heldKeyboardKeys = heldKeyboardKeys.filter { $0.endpoint != id }
+        applyPendingCaptureAfterRelease()
         if let selectedDevice { onEvent(selectedDevice, .endpointClosed(id)) }
     }
 
@@ -342,19 +355,23 @@ final class HIDMonitor: RemoteInputSource {
             switch change {
             case let .pressed(value):
                 let input = code(value)
-                if input.isKeyboardF5 { heldF5.insert(origin) }
+                if input.keyboardUsage != nil { heldKeyboardKeys.insert(origin) }
                 onEvent(identity, .pressed(input, origin: origin))
             case let .released(value):
-                heldF5.remove(origin)
+                heldKeyboardKeys.remove(origin)
                 onEvent(identity, .released(code(value), origin: origin))
             case let .replaced(value):
-                heldF5.remove(origin)
+                heldKeyboardKeys.remove(origin)
                 onEvent(identity, .replaced(code(value), origin: origin))
             }
         }
-        if heldF5.isEmpty, preservesNativeF5 != passesNativeF5 {
+        applyPendingCaptureAfterRelease()
+    }
+
+    private func applyPendingCaptureAfterRelease() {
+        if heldKeyboardKeys.isEmpty, keyboardCapture != appliedCapture {
             Task { [weak self] in
-                guard let self, heldF5.isEmpty, preservesNativeF5 != passesNativeF5 else { return }
+                guard let self, heldKeyboardKeys.isEmpty, keyboardCapture != appliedCapture else { return }
                 updateListening()
             }
         }

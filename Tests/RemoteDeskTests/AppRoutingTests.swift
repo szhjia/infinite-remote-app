@@ -12,7 +12,7 @@ private final class RoutingFixture: RemoteInputSource {
     var onKeyboardCapture: (Bool) -> Void = { _ in }
     var selectedDevice: DeviceID?
     var captured = true
-    var preservesNativeF5 = false
+    var keyboardCapture: RemoteKeyboardCapture = .off
     var accessibilityAllowed = true
     let device = DeviceID(vendor: 0x2717, product: 0x32B8, name: "Test 2 Pro")
     let origin = RemoteInputOrigin(endpoint: 3, cookie: 4)
@@ -20,6 +20,7 @@ private final class RoutingFixture: RemoteInputSource {
     var executed: [(AgentAction, String?)] = []
     private var gestureTime: ContinuousClock.Instant?
     var voice: [(KeyboardShortcut, Bool)] = []
+    var shortcutEdges: [(shortcut: KeyboardShortcut, down: Bool, pid: pid_t)] = []
     var systemDictationTargets: [Int32] = []
     var systemDictationFailure: SystemDictation.Failure?
     var microphoneBluetoothAuthorized = true
@@ -32,6 +33,7 @@ private final class RoutingFixture: RemoteInputSource {
 
     func captures(_ input: InputCode, from source: RemoteInputOrigin?) -> Bool {
         captured && source == origin && !(preservesNativeF5 && input.isKeyboardF5)
+            && (keyboardCapture != .systemKeys || keyboardCapture.maps(input))
     }
 
     func send(_ usage: Int, down: Bool) {
@@ -56,7 +58,8 @@ private final class RoutingFixture: RemoteInputSource {
 
     func model(in folder: URL, finderViewSupported: Bool = true, isChatGPTEnabled: Bool = true,
                powerHoldDelay: Duration = .milliseconds(45), doubleClickDelay: Duration = .milliseconds(60),
-               codexAccess: CodexConversationControl.Access = .system) -> RemoteModel {
+               codexAccess: CodexConversationControl.Access = .system,
+               qqMusic: QQMusicNavigation = QQMusicNavigation()) -> RemoteModel {
         seedInstalledLegacyModel(in: folder.appending(path: "RemoteModels"))
         let model = RemoteModel(hid: self, storeURL: folder.appending(path: "configuration.json"),
                                 permissions: .init(postEvents: { true }, accessibility: { self.accessibilityAllowed }),
@@ -70,6 +73,8 @@ private final class RoutingFixture: RemoteInputSource {
                                     if let failure = self.systemDictationFailure { throw failure }
                                 },
                                 postVoice: { self.voice.append(($0, $1)) },
+                                postShortcutEdge: { self.shortcutEdges.append(($0, $1, $2)) },
+                                qqMusic: qqMusic,
                                 microphoneRequirements: .init(bluetoothAuthorized: { self.microphoneBluetoothAuthorized },
                                                               loopbackAvailable: { self.microphoneLoopbackAvailable }),
                                 codexAccess: codexAccess,
@@ -206,10 +211,11 @@ func chatGPTScrollsImmediatelyRepeatsWhileHeldAndDoesNotLeakIntoOtherApps(experi
 
     fixture.focus = .init(bundleID: "com.tencent.xinWeChat", pid: 15)
     model.foregroundChanged()
+    #expect(fixture.keyboardCapture == .systemKeys)
+    fixture.tap(0x52)
     fixture.tap(0x28)
-    await waitForRouting { fixture.executed.count == 1 }
-    #expect(fixture.executed.first?.0 == AgentProfile.defaults.actions["ok"])
-    #expect(fixture.executed.first?.1 == "com.tencent.xinWeChat")
+    #expect(!model.isRunning)
+    #expect(fixture.executed.isEmpty)
     #expect(scrolled.count == afterRelease + 1)
 }
 
@@ -329,20 +335,492 @@ func foregroundRoutingIsIndependentFromEditingAndIgnoresUnverifiedNativeGestures
 }
 
 @Test @MainActor
-func anUnconfiguredVoiceKeyStartsSystemDictationOnceInTheForegroundApp() throws {
+func unconfiguredForegroundKeepsNativeKeysAndReservesHomeAndPower() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let fixture = RoutingFixture()
-    fixture.focus = .init(bundleID: "example.editor", pid: 12)
     let model = fixture.model(in: folder)
-    #expect(model.defaultVoice == .systemDictation)
-    #expect(model.config.defaultVoiceByModel == nil)
-    fixture.send(0x3E, down: true)
-    #expect(fixture.systemDictationTargets == [12])
-    fixture.send(0x3E, down: false)
-    #expect(fixture.systemDictationTargets == [12])
+    let qq = AppTarget(bundleID: "com.tencent.qq")
+    #expect(fixture.keyboardCapture == .full)
+    fixture.focus = .init(bundleID: qq.bundleID, pid: 12)
+    model.foregroundChanged()
+    #expect(fixture.keyboardCapture == .systemKeys)
+    model.onSwitchApps = { Issue.record("Menu should follow native delivery") }
+    model.onShowMedia = { Issue.record("TV should follow native delivery") }
+    for usage in [0x52, 0x50, 0x4F, 0x51, 0x28, 0xF1, 0x80, 0x81, 0x65, 0x35, 0x3E] {
+        fixture.tap(usage)
+        #expect(!model.isRunning)
+    }
+    #expect(fixture.executed.isEmpty)
+    #expect(fixture.systemDictationTargets.isEmpty)
     #expect(fixture.voice.isEmpty)
-    #expect(model.error == nil)
+
+    fixture.tap(0x4A)
+    await waitForRouting { fixture.executed.count == 1 && !model.isRunning }
+    #expect(fixture.executed.map(\.0) == [.openFinder])
+    fixture.tap(0x66)
+    await waitForRouting { fixture.executed.count == 2 && !model.isRunning }
+    #expect(fixture.executed.last?.0 == .toggleDisplays)
+    fixture.send(0x66, down: true)
+    await waitForRouting { fixture.executed.count == 3 && !model.isRunning }
+    fixture.send(0x66, down: false)
+    #expect(fixture.executed.map(\.0) == [.openFinder, .toggleDisplays, .lockScreen])
+
+    try #require(model.addApp(qq))
+    #expect(fixture.keyboardCapture == .full)
+    fixture.tap(0x28)
+    await waitForRouting { fixture.executed.count == 4 && !model.isRunning }
+    #expect(fixture.executed.last?.0 == AgentProfile.defaults.actions["ok"])
+    #expect(fixture.executed.last?.1 == qq.bundleID)
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets == [12])
+
+    fixture.focus = .init(bundleID: "example.unconfigured", pid: 13)
+    model.foregroundChanged()
+    #expect(fixture.keyboardCapture == .systemKeys)
+    model.setDiagnosing(true)
+    #expect(fixture.keyboardCapture == .off)
+    model.setDiagnosing(false)
+    #expect(fixture.keyboardCapture == .systemKeys)
+}
+
+@Test @MainActor
+func xiaomiMenuUsesTheForegroundAppsSavedAction() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    let iqiyi = AppTarget(bundleID: "com.iqiyi.player")
+    fixture.focus = .init(bundleID: iqiyi.bundleID, pid: 12)
+    let model = fixture.model(in: folder)
+    model.selectEditingApp(iqiyi)
+    var chooserOpens = 0
+    model.onSwitchApps = { chooserOpens += 1 }
+    #expect(!model.isGlobalSlot("menu"))
+    #expect(!model.isGlobalSlot("menu-long"))
+    fixture.tap(0x65)
+    #expect(chooserOpens == 0)
+    #expect(fixture.executed.isEmpty)
+
+    let shortcut = AgentAction.shortcut(.init(keyCode: 49, modifiers: [], keyName: "Space"))
+    model.setAction(shortcut, for: "menu")
+    try #require(model.saveConfigurationChanges(as: "爱奇艺遥控"))
+    fixture.tap(0x65)
+    await waitForRouting { fixture.executed.count == 1 && !model.isRunning }
+    #expect(fixture.executed.first?.0 == shortcut)
+    #expect(fixture.executed.first?.1 == iqiyi.bundleID)
+    #expect(chooserOpens == 0)
+
+    fixture.focus = .init(bundleID: AppTarget.finder.bundleID, pid: 11)
+    model.foregroundChanged()
+    fixture.tap(0x65)
+    #expect(chooserOpens == 1)
+}
+
+@Test func inheritedXiaomiMenuDoesNotBecomeAnAppBindingDuringUpgrade() throws {
+    var old = Configuration()
+    old.version = 12
+    old.agents = [
+        .init(name: "爱奇艺", target: .init(bundleID: "com.iqiyi.player"),
+              actions: ["menu": .appSwitcher, "ok": .openApp], modelID: "xiaomi-2-pro"),
+        .init(name: "QQ 音乐", target: .init(bundleID: "com.tencent.QQMusicMac"),
+              actions: ["menu": .qqMusic(.menu), "menu-long": .appSwitcher], modelID: "xiaomi-2-pro")
+    ]
+    old.upgradeLegacy()
+    #expect(old.version == Configuration.currentVersion)
+    #expect(old.agents[0].actions == ["ok": .openApp])
+    #expect(old.agents[1].actions == ["menu": .qqMusic(.menu), "menu-long": .appSwitcher])
+}
+
+@Test(arguments: ["com.apple.Music", "com.netease.163music", "com.tencent.QQMusicMac"]) @MainActor
+func musicAppsUseBundledShortcutsAndKeepSavedOverrides(bundleID: String) async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    let music = AppTarget(bundleID: bundleID)
+    fixture.focus = .init(bundleID: music.bundleID, pid: 12)
+    let model = fixture.model(in: folder)
+    let playPause = KeyboardShortcut(keyCode: 49, modifiers: [], keyName: "Space")
+    let previous = KeyboardShortcut(keyCode: 123, modifiers: [.command], keyName: "←")
+    let next = KeyboardShortcut(keyCode: 124, modifiers: [.command], keyName: "→")
+    let seekModifiers: Set<KeyboardShortcut.Modifier> = switch bundleID {
+    case "com.apple.Music": [.option, .command]
+    case "com.tencent.QQMusicMac": [.shift, .command]
+    default: [.command]
+    }
+    let rewind = KeyboardShortcut(keyCode: 123, modifiers: seekModifiers, keyName: "←")
+    let advance = KeyboardShortcut(keyCode: 124, modifiers: seekModifiers, keyName: "→")
+    let louder = KeyboardShortcut(keyCode: 126, modifiers: [.command], keyName: "↑")
+    let quieter = KeyboardShortcut(keyCode: 125, modifiers: [.command], keyName: "↓")
+    #expect(model.apps.contains(music))
+    #expect(model.config.addedAppsByModel == nil)
+    #expect(fixture.keyboardCapture == .full)
+
+    var taps: [(Int, AgentAction)] = [(0x28, .shortcut(playPause)), (0x50, .shortcut(rewind)), (0x4F, .shortcut(advance))]
+    if bundleID == "com.netease.163music" {
+        let up = try #require(AgentProfile.defaults.actions["up"])
+        let down = try #require(AgentProfile.defaults.actions["down"])
+        taps += [(0x52, up), (0x51, down)]
+    } else if bundleID == "com.apple.Music" {
+        taps += [(0x52, .shortcut(louder)), (0x51, .shortcut(quieter))]
+    }
+    for (index, (usage, _)) in taps.enumerated() {
+        fixture.tap(usage)
+        await waitForRouting { fixture.executed.count == index + 1 && !model.isRunning }
+    }
+    #expect(fixture.executed.map(\.0) == taps.map(\.1))
+    if bundleID != "com.netease.163music" {
+        fixture.doubleTap(0x50)
+        await waitForRouting { fixture.executed.count == taps.count + 1 && !model.isRunning }
+        fixture.doubleTap(0x4F)
+        await waitForRouting { fixture.executed.count == taps.count + 2 && !model.isRunning }
+        #expect(fixture.executed.dropFirst(taps.count).map(\.0) == [.shortcut(previous), .shortcut(next)])
+    }
+    if bundleID == "com.apple.Music" {
+        let album = KeyboardShortcut(keyCode: 124, modifiers: [.option], keyName: "→")
+        fixture.doubleTap(0x52)
+        await waitForRouting { fixture.executed.count == 8 && !model.isRunning }
+        #expect(fixture.executed.last?.0 == .shortcut(album))
+        let chapter = KeyboardShortcut(keyCode: 124, modifiers: [.shift, .command], keyName: "→")
+        fixture.send(0x4F, down: true)
+        await waitForRouting { fixture.executed.count == 9 && !model.isRunning }
+        fixture.send(0x4F, down: false)
+        #expect(fixture.executed.last?.0 == .shortcut(chapter))
+        let minimum = KeyboardShortcut(keyCode: 125, modifiers: [.shift, .command], keyName: "↓")
+        fixture.send(0x51, down: true)
+        await waitForRouting { fixture.executed.count == 10 && !model.isRunning }
+        fixture.send(0x51, down: false)
+        #expect(fixture.executed.last?.0 == .shortcut(minimum))
+        let locateTrack = KeyboardShortcut(keyCode: 37, modifiers: [.command], keyName: "L")
+        fixture.send(0x28, down: true)
+        await waitForRouting { fixture.executed.count == 11 && !model.isRunning }
+        fixture.send(0x28, down: false)
+        #expect(fixture.executed.dropFirst(10).map(\.0) == [.shortcut(locateTrack)])
+        #expect(fixture.shortcutEdges.isEmpty)
+    }
+    #expect(fixture.executed.allSatisfy { $0.1 == music.bundleID })
+
+    let expectedCount = fixture.executed.count
+    fixture.captured = false
+    fixture.tap(0x28)
+    #expect(!model.isRunning)
+    #expect(fixture.executed.count == expectedCount)
+    fixture.captured = true
+
+    let custom = KeyboardShortcut(keyCode: 15, modifiers: [.command], keyName: "R")
+    model.selectEditingApp(music)
+    #expect(model.editableActions["ok"] == .shortcut(playPause))
+    model.setAction(.shortcut(custom), for: "ok")
+    try #require(model.saveConfigurationChanges(as: "My Player"))
+    let reopened = fixture.model(in: folder)
+    fixture.tap(0x28)
+    await waitForRouting { fixture.executed.count == expectedCount + 1 && !reopened.isRunning }
+    #expect(fixture.executed.last?.0 == .shortcut(custom))
+
+    fixture.focus = .init(bundleID: "com.tencent.qq", pid: 13)
+    reopened.foregroundChanged()
+    #expect(fixture.keyboardCapture == .systemKeys)
+    fixture.tap(0x28)
+    #expect(!reopened.isRunning)
+    #expect(fixture.executed.count == expectedCount + 1)
+}
+
+@Test @MainActor
+func qqMusicMenuBrowsesPlaylistsAndBackReturnsToTheTrackBeforeLeaving() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    fixture.focus = .init(bundleID: QQMusicNavigation.bundleID, pid: 12)
+    var steps: [String] = []
+    var highlightedAreas: [QQMusicNavigation.Area] = []
+    var chooser = 0
+    let navigation = QQMusicNavigation(access: .init(focus: { area, _ in
+        steps.append(area == .sidebar ? "sidebar" : "tracks")
+        return true
+    }, move: { up, _ in
+        steps.append(up ? "up" : "down")
+    }, playSelection: { _ in
+        steps.append("play")
+    }, escape: { _ in
+        steps.append("escape")
+    }, selectionFrame: { area, _ in
+        highlightedAreas.append(area)
+        return nil
+    }), monitorsUserInput: false)
+    let model = fixture.model(in: folder, qqMusic: navigation)
+    model.onSwitchApps = { chooser += 1 }
+    model.selectEditingApp(.init(bundleID: QQMusicNavigation.bundleID))
+    #expect(model.editableActions["menu"] == .qqMusic(.menu))
+    #expect(model.editableActions["menu-long"] == .appSwitcher)
+
+    fixture.tap(0x4F) // A pending playback seek must be dropped on entering the sidebar.
+    fixture.tap(0x65)
+    #expect(navigation.area(in: fixture.focus) == .sidebar)
+    #expect(chooser == 0)
+    fixture.tap(0x51)
+    fixture.tap(0x28)
+    #expect(navigation.area(in: fixture.focus) == .tracks)
+    fixture.doubleTap(0x4F)
+    fixture.send(0x51, down: true)
+    await waitForRouting(timeout: .seconds(10)) { steps.filter { $0 == "down" }.count >= 3 }
+    fixture.send(0x51, down: false)
+    let releasedSteps = steps
+    try await Task.sleep(for: .milliseconds(180))
+    await waitForRouting { highlightedAreas.last == .tracks }
+    #expect(steps == releasedSteps)
+    #expect(steps.prefix(3) == ["sidebar", "down", "tracks"])
+    #expect(steps.filter { $0 == "down" }.count >= 3)
+    #expect(highlightedAreas.last == .tracks)
+    #expect(fixture.executed.isEmpty)
+
+    fixture.tap(0x28)
+    #expect(steps.last == "play")
+    #expect(navigation.area(in: fixture.focus) == nil)
+    fixture.tap(0xF1)
+    fixture.tap(0xF1)
+    fixture.tap(0xF1)
+    #expect(steps.suffix(3) == ["play", "tracks", "sidebar"])
+    #expect(!navigation.hasSession)
+    fixture.tap(0x28)
+    await waitForRouting { fixture.executed.count == 1 && !model.isRunning }
+    #expect(fixture.executed.last?.0 == .shortcut(.init(keyCode: 49, modifiers: [], keyName: "Space")))
+
+    fixture.send(0x65, down: true)
+    await waitForRouting(timeout: .seconds(10)) { chooser == 1 }
+    fixture.send(0x65, down: false)
+    #expect(chooser == 1)
+    #expect(!navigation.hasSession)
+
+    fixture.tap(0x65)
+    fixture.tap(0x4A)
+    await waitForRouting { fixture.executed.count == 2 && !model.isRunning }
+    #expect(fixture.executed.last?.0 == .openFinder)
+    #expect(!navigation.hasSession)
+
+    fixture.tap(0x65)
+    fixture.focus = .init(bundleID: AppTarget.finder.bundleID, pid: 11)
+    model.foregroundChanged()
+    #expect(!navigation.hasSession)
+    fixture.tap(0x65)
+    #expect(chooser == 2)
+}
+
+@Test @MainActor
+func qqMusicNavigationHandlesEmptyPlaylistAndCaptureLoss() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    fixture.focus = .init(bundleID: QQMusicNavigation.bundleID, pid: 12)
+    var sidebarAvailable = false
+    let navigation = QQMusicNavigation(access: .init(focus: { area, _ in area == .sidebar && sidebarAvailable },
+                                                      move: { _, _ in }, playSelection: { _ in
+        Issue.record("An empty playlist must not play a different selection")
+    }, escape: { _ in }), monitorsUserInput: false)
+    let model = fixture.model(in: folder, qqMusic: navigation)
+    fixture.tap(0x65)
+    #expect(model.error == QQMusicNavigation.Failure.unavailable.localizedDescription)
+    #expect(!navigation.hasSession)
+    #expect(fixture.executed.isEmpty)
+    sidebarAvailable = true
+    fixture.tap(0x52)
+    #expect(navigation.area(in: fixture.focus) == .sidebar)
+    fixture.tap(0x4F)
+    #expect(model.error == QQMusicNavigation.Failure.noTracks.localizedDescription)
+    #expect(navigation.area(in: fixture.focus) == .sidebar)
+    fixture.captured = false
+    fixture.onKeyboardCapture(false)
+    fixture.tap(0x65)
+    #expect(!navigation.hasSession)
+    #expect(fixture.executed.isEmpty)
+}
+
+@Test(arguments: [
+    ("com.bilibili.bilibiliPC", "https://bilipc.bilibili.com/index.html#/page/home/recommends", "https://www.bilibili.com/video/BV123"),
+    ("com.youku.mac", "client://iku.youku.com/ku/webhome", "client://v.youku.com/video?vid=123")
+].filter { BuiltinAppMapping.isEnabled(for: $0.0) })
+func videoBrowseOnlyOpensKnownTitleLinksAndDisablesPlaybackGestures(bundleID: String, home: String, video: String) throws {
+    let url = try #require(URL(string: home))
+    let mapping = try #require(BuiltinAppMapping.all.first { $0.target.bundleID == bundleID })
+    let page = try #require(mapping.pages.first { $0.matches(url) })
+    #expect(page.actions["menu"] == .videoNavigation(.nextTitle))
+    #expect(page.actions["menu-long"] == .appSwitcher)
+    #expect(page.actions["ok"] == .videoNavigation(.openTitle))
+    #expect(page.isVideoLink(try #require(URL(string: video))))
+    #expect(!page.isVideoLink(try #require(URL(string: "https://example.com/video/BV123"))))
+    #expect(!page.isVideoLink(try #require(URL(string: "https://www.bilibili.com/account"))))
+    #expect(!page.matches(try #require(URL(string: home.replacingOccurrences(of: "/page/home", with: "/page/settings")
+        .replacingOccurrences(of: "/ku/webhome", with: "/video")))))
+    for slot in ["ok-long", "right-double", "up-long"] {
+        #expect(page.controls(slot))
+        #expect(page.actions[slot] == nil)
+    }
+    #expect(!page.controls("home"))
+}
+
+#if DEBUG
+@Test func youkuHomeWindowCanRouteBrowseKeysBeforeItsWebViewAppears() throws {
+    let mapping = try #require(BuiltinAppMapping.all.first { $0.target.bundleID == "com.youku.mac" })
+    let home = try #require(mapping.pages.first {
+        $0.matchesWindowTitle("优酷-热门独播剧集综艺电影在线观看-为好内容全力以赴")
+    })
+    #expect(home.actions["menu"] == .videoNavigation(.nextTitle))
+    #expect(home.actions["ok"] == .videoNavigation(.openTitle))
+    #expect(!mapping.pages.contains {
+        $0.matchesWindowTitle("谷雨 第1集 01-电视剧-高清完整正版视频在线观看-优酷")
+    })
+}
+#endif
+
+@Test @MainActor func youkuPresetIsOnlyOfferedInDebugBuilds() {
+    let bundleID = "com.youku.mac"
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    fixture.focus = .init(bundleID: bundleID, pid: 12)
+    let model = fixture.model(in: folder)
+    #if DEBUG
+    #expect(model.apps.contains(AppTarget(bundleID: bundleID)))
+    #expect(MediaSettings.builtIn.contains { $0.id == bundleID })
+    #expect(fixture.keyboardCapture == .full)
+    #else
+    #expect(!model.apps.contains(AppTarget(bundleID: bundleID)))
+    #expect(!MediaSettings.builtIn.contains { $0.id == bundleID })
+    #expect(fixture.keyboardCapture == .systemKeys)
+    #endif
+}
+
+@Test(arguments: [
+    ("com.iqiyi.player", "https://localwebapp.iqiyi.com/player_mac.html", "https://localwebapp.iqiyi.com/mac.html"),
+    ("com.youku.mac", "client://iku.youku.com/video", "client://iku.youku.com/ku/webhome"),
+    ("com.bytedance.douyin.desktop", "https://www.douyin.com/?recommend=1", "https://www.douyin.com/jingxuan")
+].filter { BuiltinAppMapping.isEnabled(for: $0.0) })
+func videoFullScreenIsScopedToThePlayer(bundleID: String, player: String, other: String) throws {
+    let mapping = try #require(BuiltinAppMapping.all.first { $0.target.bundleID == bundleID })
+    let playerURL = try #require(URL(string: player))
+    let otherURL = try #require(URL(string: other))
+    let page = try #require(mapping.pages.first { $0.matches(playerURL) })
+    #expect(page.actions["ok-long"] == .videoNavigation(.fullScreen))
+    #expect(mapping.pages.first { $0.matches(otherURL) }?.actions["ok-long"] == nil)
+}
+
+@Test func tencentCloseGestureOnlyAppliesToTheLocalPlayer() throws {
+    let mapping = try #require(BuiltinAppMapping.all.first { $0.target.bundleID == "com.tencent.tenvideo" })
+    let local = try #require(URL(string: "https://cache.tv.qq.com/mac/localplay.html?ts=1"))
+    let online = try #require(URL(string: "https://v.qq.com/x/cover/123.html"))
+    let page = try #require(mapping.pages.first { $0.matches(local) })
+    #expect(page.actions["back-long"] == .shortcut(.init(keyCode: 13, modifiers: [.command], keyName: "W")))
+    #expect(!mapping.pages.contains { $0.matches(online) })
+}
+
+@Test(arguments: ["com.iqiyi.player", "com.youku.mac", "com.tencent.tenvideo",
+                  "com.bytedance.douyin.desktop", "com.bilibili.bilibiliPC"]
+    .filter { BuiltinAppMapping.isEnabled(for: $0) }) @MainActor
+func videoAppsRouteShortDoubleAndLongPressesToTheirOwnShortcuts(bundleID: String) async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    let app = AppTarget(bundleID: bundleID)
+    fixture.focus = .init(bundleID: bundleID, pid: 12)
+    let model = fixture.model(in: folder)
+    let playPause = KeyboardShortcut(keyCode: 49, modifiers: [], keyName: "Space")
+    let rateUp = KeyboardShortcut(keyCode: 19, modifiers: [.shift], keyName: "2")
+    let rateDown = KeyboardShortcut(keyCode: 18, modifiers: [.shift], keyName: "1")
+    let isBilibili = bundleID == "com.bilibili.bilibiliPC"
+    let defaults = AgentProfile.defaults.actions
+    let up = try #require(defaults["up"])
+    let down = try #require(defaults["down"])
+    let left = try #require(defaults["left"])
+    let right = try #require(defaults["right"])
+    let singles: [(Int, AgentAction)] = [
+        (0x28, .shortcut(playPause)), (0x50, left), (0x4F, right),
+        (0x52, isBilibili ? .shortcut(rateUp) : up), (0x51, isBilibili ? .shortcut(rateDown) : down)
+    ]
+    #expect(model.apps.contains(app))
+    #expect(fixture.keyboardCapture == .full)
+    for (index, (usage, _)) in singles.enumerated() {
+        fixture.tap(usage)
+        await waitForRouting { fixture.executed.count == index + 1 && !model.isRunning }
+    }
+    #expect(fixture.executed.map(\.0) == singles.map(\.1))
+
+    let previousEpisode = KeyboardShortcut(keyCode: 123, modifiers: [.option], keyName: "←")
+    let nextEpisode = KeyboardShortcut(keyCode: 124, modifiers: [.option], keyName: "→")
+    let previousPart = KeyboardShortcut(keyCode: 33, modifiers: [], keyName: "[")
+    let nextPart = KeyboardShortcut(keyCode: 30, modifiers: [], keyName: "]")
+    let doubles: [(Int, AgentAction)] = switch bundleID {
+    case "com.iqiyi.player": [(0x4F, .shortcut(nextEpisode))]
+    case "com.youku.mac": [(0x50, .shortcut(previousEpisode)), (0x4F, .shortcut(nextEpisode))]
+    case "com.bilibili.bilibiliPC": [(0x50, .shortcut(previousPart)), (0x4F, .shortcut(nextPart)), (0x52, up), (0x51, down)]
+    default: []
+    }
+    for (index, (usage, _)) in doubles.enumerated() {
+        fixture.doubleTap(usage)
+        await waitForRouting { fixture.executed.count == singles.count + index + 1 && !model.isRunning }
+    }
+    #expect(fixture.executed.dropFirst(singles.count).map(\.0) == doubles.map(\.1))
+    let holds: [(Int, KeyboardShortcut)] = switch bundleID {
+    case "com.bilibili.bilibiliPC": [(0x28, .init(keyCode: 3, modifiers: [], keyName: "F")),
+                                  (0xF1, .init(keyCode: 0, modifiers: [], keyName: "A"))]
+    case "com.tencent.tenvideo": [(0x28, .init(keyCode: 36, modifiers: [], keyName: "Return"))]
+    default: []
+    }
+    let holdStart = singles.count + doubles.count
+    for (index, (usage, _)) in holds.enumerated() {
+        fixture.send(usage, down: true)
+        await waitForRouting { fixture.executed.count == holdStart + index + 1 && !model.isRunning }
+        fixture.send(usage, down: false)
+    }
+    #expect(fixture.executed.dropFirst(holdStart).map(\.0) == holds.map { .shortcut($0.1) })
+    #expect(fixture.executed.allSatisfy { $0.1 == bundleID })
+    #expect(fixture.shortcutEdges.isEmpty)
+    model.selectEditingApp(app)
+    let boundDoubleSlots = model.editableActions.keys.filter { ["left-double", "right-double", "up-double", "down-double"].contains($0) }
+    #expect(boundDoubleSlots.count == doubles.count)
+}
+
+@Test(arguments: ["release", "focus", "replacement", "endpoint closed", "pause", "capture lost",
+                  "disconnect", "uncaptured"]) @MainActor
+func bilibiliRightHoldEndsAtTheOriginalReceiver(_ interruption: String) async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    fixture.focus = .init(bundleID: "com.bilibili.bilibiliPC", pid: 12)
+    let model = fixture.model(in: folder)
+    let right = KeyboardShortcut(keyCode: 124, modifiers: [], keyName: "→")
+    if interruption == "uncaptured" { fixture.captured = false }
+    fixture.send(0x4F, down: true)
+    if interruption == "uncaptured" {
+        // The native right arrow owns the entire press when capture is unavailable.
+        #expect(model.feedback == L10n.tr("当前设备无法可靠改绑，已保留原生按键。"))
+        try await Task.sleep(for: .milliseconds(80))
+        fixture.send(0x4F, down: false)
+        #expect(fixture.shortcutEdges.isEmpty)
+        #expect(fixture.executed.isEmpty)
+        return
+    }
+    await waitForRouting(timeout: .seconds(10)) { fixture.shortcutEdges.count == 1 }
+    try #require(fixture.shortcutEdges.map(\.down) == [true])
+    #expect(fixture.shortcutEdges.first?.shortcut == right)
+    #expect(fixture.executed.isEmpty)
+
+    switch interruption {
+    case "release": fixture.send(0x4F, down: false)
+    case "focus":
+        fixture.focus = .init(bundleID: "com.bilibili.bilibiliPC", pid: 23)
+        model.foregroundChanged()
+    case "replacement":
+        let input = InputCode(collectionPage: 1, collectionUsage: 6, page: 7, usage: 0x4F, report: 1, value: 1)
+        fixture.onEvent(fixture.device, .replaced(input, origin: fixture.origin))
+    case "endpoint closed": fixture.onEvent(fixture.device, .endpointClosed(fixture.origin.endpoint))
+    case "pause": model.isEnabled = false
+    case "capture lost": fixture.onKeyboardCapture(false)
+    case "disconnect": fixture.onDevices([])
+    default: Issue.record("Missing interruption")
+    }
+    fixture.send(0x4F, down: false)
+    #expect(fixture.shortcutEdges.map(\.down) == [true, false])
+    #expect(fixture.shortcutEdges.map(\.shortcut) == [right, right])
+    #expect(fixture.shortcutEdges.map(\.pid) == [12, 12])
+    #expect(fixture.executed.isEmpty)
 }
 
 @Test @MainActor
@@ -475,8 +953,9 @@ func generalVoiceWorksInChatGPTUntilAnExplicitChatGPTBindingTakesPrecedence() th
     disabled.selectEditingApp(.chatGPT)
     #expect(disabled.editableActions["voice"] == .chatGPTDraft)
     #expect(!fixture.preservesNativeF5)
+    #expect(fixture.keyboardCapture == .systemKeys)
     fixture.tap(0x3E)
-    #expect(fixture.voice.map(\.1) == [true, false, true, false, true, false])
+    #expect(fixture.voice.map(\.1) == [true, false, true, false])
     #expect(fixture.voice.allSatisfy { $0.0 == shortcut })
 }
 
@@ -502,7 +981,9 @@ func replacingDictationShortcutsKeepsDefaultAndAppBindingsIndependent() throws {
     #expect(reopened.defaultVoice == .voiceShortcut(.macOS, revisedDefault))
     #expect(reopened.editableActions["voice"] == .voiceShortcut(.macOS, revisedFinder))
     fixture.tap(0x3E)
-    fixture.focus = .init(bundleID: "example.unconfigured", pid: 12)
+    let editor = AppTarget(bundleID: "example.editor")
+    try #require(reopened.addApp(editor))
+    fixture.focus = .init(bundleID: editor.bundleID, pid: 12)
     reopened.foregroundChanged()
     fixture.tap(0x3E)
     #expect(fixture.voice.map(\.0) == [revisedFinder, revisedFinder, revisedDefault, revisedDefault])
@@ -581,13 +1062,16 @@ func deviceMapCoversOnlyKnownRemoteKeyboardUsages() {
     func input(_ page: Int, _ usage: Int, _ value: Int) -> InputCode {
         InputCode(collectionPage: 1, collectionUsage: 6, page: page, usage: usage, report: 1, value: value)
     }
-    #expect(RemoteKeyboardMap.covers(input(7, 0x3E, 1)))
-    #expect(!RemoteKeyboardMap.covers(input(7, 0x3E, 1), preservingNativeF5: true))
-    #expect(!RemoteKeyboardMap.covers(input(7, Int(UInt32.max), 0x3E), preservingNativeF5: true))
-    #expect(RemoteKeyboardMap.covers(input(7, 0x51, 1), preservingNativeF5: true))
-    #expect(RemoteKeyboardMap.covers(input(7, Int(UInt32.max), 0x28)))
-    #expect(!RemoteKeyboardMap.covers(input(7, 0x04, 1)))
-    #expect(!RemoteKeyboardMap.covers(input(12, 0xE9, 1)))
+    #expect(RemoteKeyboardCapture.full.maps(input(7, 0x3E, 1)))
+    #expect(!RemoteKeyboardCapture.exceptF5.maps(input(7, 0x3E, 1)))
+    #expect(!RemoteKeyboardCapture.exceptF5.maps(input(7, Int(UInt32.max), 0x3E)))
+    #expect(RemoteKeyboardCapture.exceptF5.maps(input(7, 0x51, 1)))
+    #expect(RemoteKeyboardCapture.full.maps(input(7, Int(UInt32.max), 0x28)))
+    #expect(!RemoteKeyboardCapture.full.maps(input(7, 0x04, 1)))
+    #expect(!RemoteKeyboardCapture.full.maps(input(12, 0xE9, 1)))
+    #expect(RemoteKeyboardCapture.systemKeys.mappedUsages == [0x4A, 0x66])
+    #expect(RemoteKeyboardCapture.systemKeys.maps(input(7, Int(UInt32.max), 0x4A)))
+    #expect(RemoteKeyboardCapture.systemKeys.maps(input(7, 0x66, 1)))
 }
 
 @MainActor
@@ -622,8 +1106,10 @@ func uncapturedCalibratedArrowDoesNotEmitSecondKey() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let fixture = RoutingFixture()
-    fixture.focus = .init(bundleID: "example.unconfigured", pid: 13)
+    let editor = AppTarget(bundleID: "example.editor")
+    fixture.focus = .init(bundleID: editor.bundleID, pid: 13)
     let model = fixture.model(in: folder)
+    try #require(model.addApp(editor))
     fixture.captured = false
     model.selectSlot("right")
     model.startLearning()
