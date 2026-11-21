@@ -312,7 +312,7 @@ struct KeyMappingEditor: View {
                 Section(L10n.tr("默认语音")) {
                     Toggle(L10n.tr("默认使用 macOS 听写"), isOn: Binding(
                         get: { model.defaultVoice == .systemDictation },
-                        set: { _ in model.setDefaultVoice(.systemDictation) }
+                        set: { model.setDefaultVoice($0 ? .systemDictation : nil) }
                     ))
                     Button(L10n.tr("关闭默认语音")) { model.setDefaultVoice(nil) }
                         .disabled(model.defaultVoice == nil)
@@ -366,7 +366,7 @@ struct KeyMappingEditor: View {
             }
         }
         Section("macOS") {
-            ForEach([AgentAction.toggleDisplays, .displaySleep, .lockScreen, .appSwitcher, .showDesktop, .volumeUp, .volumeDown, .appleMenu, .mediaChooser],
+            ForEach([AgentAction.toggleDisplays, .displaySleep, .lockScreen, .appSwitcher, .showDesktop, .volumeUp, .volumeDown, .mediaPlayPause, .appleMenu, .mediaChooser],
                     id: \.title) { option in
                 actionItem(option, for: key, slot: slot)
             }
@@ -623,6 +623,7 @@ private extension AgentAction {
         case .showDesktop: "macwindow"
         case .volumeUp: "speaker.plus"
         case .volumeDown: "speaker.minus"
+        case .mediaPlayPause: "playpause"
         case .mediaChooser: "play.rectangle"
         }
     }

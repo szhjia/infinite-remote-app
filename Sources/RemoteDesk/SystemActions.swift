@@ -79,6 +79,13 @@ enum SystemActions {
     static func changeVolume(up: Bool) throws {
         guard CGPreflightPostEventAccess() else { throw Failure.permission }
         let code = up ? NX_KEYTYPE_SOUND_UP : NX_KEYTYPE_SOUND_DOWN
+        try sendMediaKey(code)
+    }
+
+    /// Posts a system media key (play/pause, next, …) at the HID layer. Media keys are
+    /// focus-independent: any app that integrates with Now Playing responds to them.
+    static func sendMediaKey(_ code: Int32) throws {
+        guard CGPreflightPostEventAccess() else { throw Failure.permission }
         for state in [NX_KEYDOWN, NX_KEYUP] {
             let flags = Int(state) << 8
             let event = NSEvent.otherEvent(with: .systemDefined, location: .zero,

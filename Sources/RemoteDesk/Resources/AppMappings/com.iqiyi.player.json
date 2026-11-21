@@ -18,6 +18,7 @@
         {
             "host": "localwebapp.iqiyi.com",
             "path": "/player_mac.html",
+            "playback": true,
             "actions": {
                 "menu": {"videoNavigation": {"_0": "nextEpisode"}},
                 "left-double": {"videoNavigation": {"_0": "previousEpisode"}},

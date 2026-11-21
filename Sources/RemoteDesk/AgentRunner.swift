@@ -81,6 +81,8 @@ enum AgentRunner {
             try SystemActions.showDesktop()
         case .volumeUp, .volumeDown:
             try SystemActions.changeVolume(up: action == .volumeUp)
+        case .mediaPlayPause:
+            try SystemActions.sendMediaKey(NX_KEYTYPE_PLAY)
         case .mediaChooser, .appSwitcher, .dictation, .openLink, .chatBar, .nextAgent,
              .codexConversation, .chatGPTDraft, .systemDictation, .voiceShortcut, .heldShortcut, .qqMusic, .videoNavigation:
             throw Failure.unsupportedAction

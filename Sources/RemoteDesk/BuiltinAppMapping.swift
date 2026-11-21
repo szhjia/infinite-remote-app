@@ -22,19 +22,37 @@ struct BuiltinAppMapping: Sendable {
     struct Page: Decodable, Sendable {
         let host: String
         let path: String
+        let pathPrefix: String?
+        let playback: Bool?
+        let matchAnyPath: Bool?
         let fragmentPrefix: String?
         let windowTitle: String?
+        let titlePrefix: String?
         let actions: [String: AgentAction]
         let videoLinkHost: String?
         let videoLinkPathPrefix: String?
+        let videoLinkNamePattern: String?
+        let videoLinkExcludePattern: String?
+        let episodeLinkNamePattern: String?
 
         func matches(_ url: URL) -> Bool {
-            url.host?.lowercased() == host && (url.path == path || (path == "/" && url.path.isEmpty))
-                && (fragmentPrefix.map { url.fragment?.hasPrefix($0) == true } ?? true)
+            guard url.host?.lowercased() == host else { return false }
+            guard matchAnyPath == true else {
+                if let pathPrefix {
+                    guard url.path.hasPrefix(pathPrefix) else { return false }
+                } else if !(url.path == path || (path == "/" && url.path.isEmpty)) {
+                    return false
+                }
+                if let fragmentPrefix, url.fragment?.hasPrefix(fragmentPrefix) != true { return false }
+                return true
+            }
+            if let fragmentPrefix, url.fragment?.hasPrefix(fragmentPrefix) != true { return false }
+            return true
         }
 
         func matchesWindowTitle(_ title: String) -> Bool {
-            windowTitle == title
+            if let titlePrefix { return title.hasPrefix(titlePrefix) }
+            return windowTitle == title
         }
 
         func isVideoLink(_ url: URL) -> Bool {
@@ -45,9 +63,12 @@ struct BuiltinAppMapping: Sendable {
                 && url.path.hasPrefix(videoLinkPathPrefix)
         }
 
+        /// Whether this page offers content browsing, either through link URLs or link names.
+        var browsesContent: Bool { videoLinkHost != nil || videoLinkNamePattern != nil }
+
         func controls(_ slot: String) -> Bool {
             if actions[slot] != nil { return true }
-            guard videoLinkHost != nil, let delimiter = slot.firstIndex(of: "-") else { return false }
+            guard browsesContent, let delimiter = slot.firstIndex(of: "-") else { return false }
             return actions[String(slot[..<delimiter])] != nil
         }
     }

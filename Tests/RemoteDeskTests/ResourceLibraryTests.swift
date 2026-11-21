@@ -309,6 +309,7 @@ func permissionsAreRequestedOnUseAndNeverAtEmptyStartup() throws {
     var dispatched: [AgentAction] = []
     let model = RemoteModel(hid: input, storeURL: directory.appending(path: "configuration.json"),
                             permissions: .init(postEvents: { false }, accessibility: { false }),
+                            foreground: { nil },
                             runAction: { action, _ in dispatched.append(action) })
     #expect(model.requestedPermission == nil)
     try model.installModel(from: resourceFixture())

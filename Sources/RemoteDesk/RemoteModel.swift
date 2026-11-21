@@ -147,11 +147,15 @@ final class RemoteModel {
     private let microphoneRequirements: RemoteMicrophone.Requirements
     private var catalog: RemoteCatalog
     var onModelChanged: (() -> Void)?
+    private var navigationTask: Task<Void, Never>?
+    private var navigationQueue: [(AgentAction, ForegroundContext)] = []
+    typealias VideoExecutor = @MainActor (VideoNavigationCommand, ForegroundContext, @MainActor () -> ForegroundContext?) async throws -> Void
+    private let runVideo: VideoExecutor
     private let runAction: @MainActor (AgentAction, AppTarget?) async throws -> Void
     private let foreground: @MainActor () -> ForegroundContext?
     private let isChatGPTEnabled: Bool
     private let finderSupportsNavigation: @MainActor (ForegroundContext) -> Bool
-    private let startSystemDictation: @MainActor (ForegroundContext) throws -> Void
+    private let startSystemDictation: @MainActor (ForegroundContext) throws -> SystemDictation.Outcome
     private let postVoice: @MainActor (KeyboardShortcut, Bool) throws -> Void
     private let postShortcutEdge: @MainActor (KeyboardShortcut, Bool, pid_t) throws -> Void
     private let qqMusic: QQMusicNavigation
@@ -163,6 +167,7 @@ final class RemoteModel {
     private var heldVoice: (input: InputCode, origin: RemoteInputOrigin?, shortcut: KeyboardShortcut)?
     private var microphonePress: (input: InputCode, origin: RemoteInputOrigin?, context: ForegroundContext)?
     private var draftActions: [String: AgentAction]?
+    private var draftOverrides: Set<String>?
     private var draftRemotes: [DeviceID: RemoteMap] = [:]
     private var canSave = true
     private var hardwareTask: Task<Void, Never>?
@@ -191,7 +196,8 @@ final class RemoteModel {
         } ?? URL.applicationSupportDirectory.appending(path: "RemoteDesk", directoryHint: .isDirectory)
         self.init(hid: HIDMonitor(recoveryURL: directory.appending(path: "keyboard-capture.json")),
                   storeURL: directory.appending(path: "configuration.json"),
-                  foreground: ForegroundContext.current, finderSupportsNavigation: AgentRunner.finder.supports,
+                  foreground: ForegroundContext.current, currentWindow: ForegroundContext.currentWindow,
+                  finderSupportsNavigation: AgentRunner.finder.supports,
                   postVoice: AgentRunner.postVoiceEdge, runAction: AgentRunner.run)
     }
 
@@ -202,14 +208,16 @@ final class RemoteModel {
          doubleClickDelay: Duration = .milliseconds(300),
          gestureNow: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
          foreground: @escaping @MainActor () -> ForegroundContext? = ForegroundContext.current,
+         currentWindow: (@MainActor () -> ForegroundContext?)? = nil,
          isChatGPTEnabled: Bool = AgentRunner.isChatGPTEnabled,
          finderSupportsNavigation: @escaping @MainActor (ForegroundContext) -> Bool = { _ in true },
-         startSystemDictation: @escaping @MainActor (ForegroundContext) throws -> Void = SystemDictation.start,
+         startSystemDictation: @escaping @MainActor (ForegroundContext) throws -> SystemDictation.Outcome = SystemDictation.start,
          postVoice: @escaping @MainActor (KeyboardShortcut, Bool) throws -> Void = AgentRunner.postVoiceEdge,
          postShortcutEdge: @escaping @MainActor (KeyboardShortcut, Bool, pid_t) throws -> Void = AgentRunner.postShortcutEdge,
          qqMusic: QQMusicNavigation = QQMusicNavigation(),
          microphoneRequirements: RemoteMicrophone.Requirements = .system,
          codexAccess: CodexConversationControl.Access = .system,
+         runVideo: @escaping VideoExecutor = VideoNavigation.run,
          runAction: @escaping @MainActor (AgentAction, AppTarget?) async throws -> Void) {
         self.dictation = dictation
         self.permissionAccess = permissions
@@ -221,6 +229,7 @@ final class RemoteModel {
         self.storeURL = storeURL
         self.catalog = RemoteCatalog(directory: storeURL.deletingLastPathComponent()
             .appending(path: "RemoteModels", directoryHint: .isDirectory))
+        self.runVideo = runVideo
         self.runAction = runAction
         self.foreground = foreground
         self.isChatGPTEnabled = isChatGPTEnabled
@@ -267,9 +276,10 @@ final class RemoteModel {
         hid.onMonitorState = { [weak self] state in self?.updateMonitorState(state) }
         hid.onEvent = { [weak self] device, event in self?.receive(device, event) }
         hid.onKeyboardCapture = { [weak self] capture in self?.keyboardCaptureChanged(capture) }
+        let microphoneWindow = currentWindow ?? foreground
         remoteMicrophone.canStream = { [weak self] in
             guard let self, microphoneBlock == nil, let press = microphonePress else { return false }
-            return press.context.matches(foreground())
+            return press.context.matches(microphoneWindow())
         }
         remoteMicrophone.onBluetoothAuthorizationChanged = { [weak self] in self?.updateMicrophoneConnection() }
         if didUpgrade { save() }
@@ -467,6 +477,12 @@ final class RemoteModel {
                 actions[slot] = action
             }
         }
+        let hasSpecialist = BuiltinAppMapping.all.contains { $0.target.bundleID == target.bundleID }
+        if !hasSpecialist || NativePlayer.bundleIDs.contains(target.bundleID) {
+            for slot in slots where actions[slot] == nil {
+                actions[slot] = GenericNavigation.action(slot)
+            }
+        }
         for slot in slots {
             if let action = globalAction(slot, definition: definition) { actions[slot] = action }
         }
@@ -485,7 +501,14 @@ final class RemoteModel {
 
     private func profile(for definition: RemoteDefinition, app: AppTarget) -> AgentProfile {
         let id = config.activeProfileID(modelID: definition.id, bundleID: app.bundleID)
-        return profiles(for: definition, app: app).first { $0.id == id } ?? defaultProfile(for: definition, target: app)
+        let candidates = profiles(for: definition, app: app)
+        guard var selected = candidates.first(where: { $0.id == id }) else { return defaultProfile(for: definition, target: app) }
+        if let overrides = selected.overriddenSlots {
+            let saved = selected.actions
+            selected.actions = defaultProfile(for: definition, target: app).actions
+            for slot in overrides { selected.actions[slot] = saved[slot] }
+        }
+        return selected
     }
 
     private func profiles(for definition: RemoteDefinition, app: AppTarget) -> [AgentProfile] {
@@ -582,6 +605,7 @@ final class RemoteModel {
         cancelDictation()
         feedback = nil
         error = nil
+        updateCapture()
         return true
     }
 
@@ -600,10 +624,21 @@ final class RemoteModel {
             let selected = profile(for: remoteDefinition, app: app)
             let configured = selected.actions
             let mapping = BuiltinAppMapping.all.first(where: { $0.target.bundleID == app.bundleID })
-            if selected.id == AgentProfile.defaults.id, let mapping,
-               mapping.pages.contains(where: { $0.controls(slot) }),
-               let page = VideoNavigation.page(in: context, among: mapping.pages), page.controls(slot) {
-                return page.actions[slot]
+            let inherits = selected.id == AgentProfile.defaults.id || selected.overriddenSlots != nil
+            let explicit = selected.overriddenSlots?.contains(slot) == true
+            if explicit { return configured[slot] }
+            if inherits, let mapping, let context,
+               app.bundleID != AppTarget.finder.bundleID && app.bundleID != AppTarget.chatGPT.bundleID {
+                let key = String(slot.prefix { $0 != "-" })
+                let navigation = GenericNavigation.arrows.contains(key) || ["ok", "back", "menu"].contains(key)
+                if navigation {
+                    if context.textFocus.kind != .other { return GenericNavigation.action(slot) }
+                    if let page = context.videoPage, page.controls(slot) { return page.actions[slot] }
+                    if (!mapping.pages.isEmpty && context.videoPage?.playback != true)
+                        || (NativePlayer.bundleIDs.contains(app.bundleID) && !context.nativePlayback) {
+                        return GenericNavigation.action(slot)
+                    }
+                }
             }
             let usesQQMenu = app.bundleID == QQMusicNavigation.bundleID && supportsMenuGestures(remoteDefinition)
                 && configured["menu"] == .qqMusic(.menu)
@@ -617,6 +652,7 @@ final class RemoteModel {
             if slot == "voice" { return inheritedVoice(for: configured) }
             return nil
         }
+        if let action = GenericNavigation.action(slot) { return action }
         if slot == "menu" { return nil }
         if slot == "voice" { return defaultVoice }
         switch remoteDefinition.manifest.defaults[slot] {
@@ -678,7 +714,19 @@ final class RemoteModel {
 
     private func keyboardCapture(in context: ForegroundContext?) -> RemoteKeyboardCapture {
         guard isEnabled, !isDiagnosing, canPost, canUseAccessibility else { return .off }
-        guard usesConfiguredRouting(in: context) else { return .systemKeys }
+        guard usesConfiguredRouting(in: context) else {
+            var physicalKeys = Set(GenericNavigation.arrows + ["home", "power"])
+            if isGlobalSlot("tv") { physicalKeys.insert("tv") }
+            if defaultVoice?.isVoiceTrigger == true, remoteDefinition.manifest.behavior.nativeDictationKeys.contains("voice") {
+                physicalKeys.insert("voice")
+            }
+            let usages = remoteDefinition.inputs.compactMap { input -> UInt64? in
+                guard physicalKeys.contains(input.key), input.collectionPage == 1,
+                      input.collectionUsage == 6, input.page == 7 else { return nil }
+                return UInt64(exactly: input.usage)
+            }
+            return .navigation(Set(usages).sorted())
+        }
         let preservesNativeF5 = context?.bundleID == AppTarget.chatGPT.bundleID
             && remoteDefinition.manifest.behavior.nativeDictationKeys.contains { key in
                 guard config.activeRemote?.keys.contains(where: { $0.input.isKeyboardF5 && $0.slot != key }) != true
@@ -909,7 +957,14 @@ final class RemoteModel {
         guard remoteDefinition.accepts(actions: actions) else { return }
         var saved = profile?.actions ?? [:]
         for key in ["home", "tv"] where isGlobalSlot(key) { saved[key] = editableActions[key] }
-        draftActions = actions == saved ? nil : actions
+        if let profile, profile.id == AgentProfile.defaults.id || profile.overriddenSlots != nil {
+            var overrides = draftOverrides ?? profile.overriddenSlots ?? []
+            if action != nil && action == defaultProfile.actions[slot] { overrides.remove(slot) }
+            else { overrides.insert(slot) }
+            draftOverrides = overrides
+        }
+        let changedOverrides = (draftOverrides ?? []) != (profile?.overriddenSlots ?? [])
+        draftActions = actions != saved || changedOverrides ? actions : nil
         feedback = nil
         error = nil
     }
@@ -918,7 +973,8 @@ final class RemoteModel {
         guard !editingCodexPreset else { return }
         cancelLearning()
         let defaults = defaultProfile.actions
-        draftActions = profile?.actions == defaults ? nil : defaults
+        draftOverrides = profile?.overriddenSlots == nil ? nil : []
+        draftActions = profile?.actions == defaults && (profile?.overriddenSlots?.isEmpty != false) ? nil : defaults
         feedback = draftActions == nil ? L10n.tr("当前已使用默认按键。") : L10n.tr("已载入默认按键，保存后生效。")
         error = nil
     }
@@ -931,8 +987,9 @@ final class RemoteModel {
         if let draftActions {
             if needsProfileName {
                 guard let name = availableProfileName(name) else { return false }
-                let copy = AgentProfile(name: name, target: defaultProfile.target, actions: draftActions,
+                var copy = AgentProfile(name: name, target: defaultProfile.target, actions: draftActions,
                                         modelID: remoteDefinition.id)
+                copy.overriddenSlots = draftOverrides ?? []
                 updated.agents.append(copy)
                 selectProfileID(copy.id, in: &updated)
             } else if let index = updated.agents.firstIndex(where: { $0.id == profile?.id }) {
@@ -941,6 +998,7 @@ final class RemoteModel {
                     saved[slot] = updated.agents[index].actions[slot]
                 }
                 updated.agents[index].actions = saved
+                updated.agents[index].overriddenSlots = draftOverrides
             }
         }
         updated.remotes = updated.remotes.map { draftRemotes[$0.device] ?? $0 }
@@ -949,6 +1007,7 @@ final class RemoteModel {
         cancelDictation()
         onDismissMedia?()
         draftActions = nil
+        draftOverrides = nil
         draftRemotes = [:]
         error = nil
         feedback = L10n.tr("配置已保存")
@@ -975,12 +1034,14 @@ final class RemoteModel {
         guard discardingDraft || !hasConfigurationChanges,
               let name = availableProfileName(name, for: target) else { return false }
         guard archive.associatedModelID == remoteDefinition.id,
+              archive.overriddenSlots?.isSubset(of: remoteDefinition.actionSlots) != false,
               remoteDefinition.accepts(actions: archive.actions) else {
             error = L10n.tr("此配置与当前遥控器型号不匹配。")
             return false
         }
-        let copy = AgentProfile(name: name, target: target, actions: archive.actions,
+        var copy = AgentProfile(name: name, target: target, actions: archive.actions,
                                 modelID: remoteDefinition.id)
+        copy.overriddenSlots = archive.overriddenSlots
         var updated = config
         updated.agents.append(copy)
         selectProfileID(copy.id, in: &updated, target: target)
@@ -1016,6 +1077,7 @@ final class RemoteModel {
         cancelLearning()
         calibrationConflict = nil
         draftActions = nil
+        draftOverrides = nil
         draftRemotes = [:]
         feedback = nil
         error = nil
@@ -1061,7 +1123,7 @@ final class RemoteModel {
             return
         }
         if action.isVoiceTrigger {
-            feedback = L10n.tr(action == .systemDictation ? "请按一下遥控器语音键开始系统听写。" : "请按住实体语音键开始听写。")
+            feedback = L10n.tr(action == .systemDictation && !usesRemoteMicrophone ? "请按一下遥控器语音键开始系统听写。" : "请按住实体语音键开始听写。")
         } else {
             perform(action, context: isGlobalSlot(id) ? nil : context)
         }
@@ -1187,8 +1249,8 @@ final class RemoteModel {
         guard isEnabled, !isDiagnosing else { return }
         let context = foreground()
         let configured = usesConfiguredRouting(in: context)
-        // For other apps, reserve the model's physical Home and Power buttons.
-        // A calibration for a profile should not take an ordinary key from macOS.
+        // Outside configured apps, use physical model slots so an app-specific
+        // calibration cannot take over an unrelated native key.
         let physicalSlot = configured ? nil : remoteDefinition.slot(for: input)
         let routedKey = configured ? visibleSlot : keys.first { $0.id == physicalSlot }
         let captured = hid.captures(input, from: origin)
@@ -1208,7 +1270,12 @@ final class RemoteModel {
             cancelCodexDraft()
             return
         }
-        guard let routedKey, configured || routedKey.id == "power" else { return }
+        // The physical voice key keeps its app-level route in unconfigured apps so the
+        // default voice (macOS dictation plus the remote microphone) can serve any text field.
+        let unconfiguredVoice = !configured && routedKey?.id == "voice"
+            && runtimeAction("voice", context: context)?.isVoiceTrigger == true
+        guard let routedKey, configured || routedKey.id == "power" || isGlobalSlot(routedKey.id)
+            || GenericNavigation.arrows.contains(routedKey.id) || unconfiguredVoice else { return }
         let key = routedKey.id
         if key == "back" { VideoNavigation.resetBrowse() }
         let action = runtimeAction(key, context: context)
@@ -1217,7 +1284,7 @@ final class RemoteModel {
             perform(action, context: nil)
             return
         }
-        guard !isRunning, !dictation.phase.active, heldVoice == nil else { return }
+        guard !isRunning || navigationTask != nil, !dictation.phase.active, heldVoice == nil else { return }
         if let context, usesCodexPreset(in: context),
            Self.codexPhysicalKeys[input.keyboardUsage ?? -1] != nil || Self.codexPhysicalKeys.values.contains(key) {
             handleCodexKey(key, input: input, origin: origin, captured: captured, context: context)
@@ -1231,7 +1298,7 @@ final class RemoteModel {
         let double = gestureAction(routedKey.doubleSlot, for: routedKey, context: context)
         let baseline = remoteDefinition.manifest.defaults
         if !captured, input.hasNativeKeyboardEvent,
-           remoteDefinition.slot(for: input) != key || action != baseline[key]
+           (!configured && GenericNavigation.arrows.contains(key)) || remoteDefinition.slot(for: input) != key || action != baseline[key]
            || hold != baseline[routedKey.holdSlot] || double != baseline[routedKey.doubleSlot] {
             feedback = L10n.tr("当前设备无法可靠改绑，已保留原生按键。")
             return
@@ -1425,7 +1492,7 @@ final class RemoteModel {
 
     private func startVoice(_ action: AgentAction, key: String, input: InputCode, origin: RemoteInputOrigin?,
                             context: ForegroundContext?) {
-        guard let context, context.matches(foreground()) else { return }
+        guard let context, context.sameRoute(as: foreground()) else { return }
         let nativeF5 = remoteDefinition.manifest.behavior.nativeDictationKeys.contains(key) && input.isKeyboardF5
         let captured = hid.captures(input, from: origin)
         if action == .dictation || action == .chatGPTDraft {
@@ -1451,12 +1518,18 @@ final class RemoteModel {
             guard canUseAccessibility else { requestedPermission = .accessibility; return }
             feedback = nil
             do {
-                try startSystemDictation(context)
+                let outcome = try startSystemDictation(context)
+                let session = L10n.tr(outcome == .alreadyActive ? "macOS 正在听写。" : "已请求 macOS 听写。")
+                feedback = usesRemoteMicrophone && microphoneBlock != nil ? session + " " + remoteMicrophoneStatus : session
                 armMicrophone(input: input, origin: origin, context: context)
                 error = nil
             } catch {
                 self.error = error.localizedDescription
             }
+            return
+        }
+        if case .voiceShortcut(.macOS, _) = action, context.textFocus.kind != .editable {
+            error = SystemDictation.Failure.textInputRequired.localizedDescription
             return
         }
         guard canPost else { requestedPermission = .accessibility; return }
@@ -1511,7 +1584,7 @@ final class RemoteModel {
 
     private func sameFocus(_ context: ForegroundContext?) -> Bool {
         let current = foreground()
-        return context.map { $0.matches(current) } ?? (current == nil)
+        return context.map { $0.sameRoute(as: current) } ?? (current == nil)
     }
 
     private func startGesture(_ key: RemoteKey, input: InputCode, origin: RemoteInputOrigin?, context: ForegroundContext?) {
@@ -1531,7 +1604,7 @@ final class RemoteModel {
                 catch { return }
                 guard !Task.isCancelled else { return }
                 self?.fireHold(key)
-                if action.repeatsWhileHeld {
+                if action.repeatsWhileHeld || (GenericNavigation.arrows.contains(key.id) && action == GenericNavigation.action(key.holdSlot)) {
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .milliseconds(130)) }
                         catch { return }
@@ -1626,6 +1699,12 @@ final class RemoteModel {
     }
 
     func cancelGestures(preservingVideoBrowseIn context: ForegroundContext? = nil) {
+        if let navigationTask {
+            navigationTask.cancel()
+            self.navigationTask = nil
+            navigationQueue.removeAll()
+            isRunning = false
+        }
         qqMusic.reset()
         VideoNavigation.resetBrowse(unlessIn: context)
         cancelCodexScroll()
@@ -1697,16 +1776,63 @@ final class RemoteModel {
         hardwarePress = nil
     }
 
+    private func enqueueNavigation(_ action: AgentAction, in context: ForegroundContext) {
+        navigationQueue.append((action, context))
+        guard navigationTask == nil else { return }
+        isRunning = true
+        navigationTask = Task {
+            defer {
+                if !Task.isCancelled {
+                    navigationTask = nil
+                    isRunning = false
+                }
+            }
+            while !Task.isCancelled, !navigationQueue.isEmpty {
+                let (next, destination) = navigationQueue.removeFirst()
+                guard destination.sameRoute(as: foreground()) else { continue }
+                do {
+                    switch next {
+                    case let .videoNavigation(command):
+                        try await runVideo(command, destination) { Task.isCancelled ? nil : self.foreground() }
+                    default:
+                        try await runAction(next, AppTarget(bundleID: destination.bundleID))
+                    }
+                    guard !Task.isCancelled else { return }
+                    feedback = L10n.format("已执行：%@", String(describing: next.title))
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.error = error.localizedDescription
+                    // Do not confirm a selection after the preceding move failed.
+                    navigationQueue.removeAll { destination.sameRoute(as: $0.1) }
+                }
+            }
+        }
+    }
+
     private func perform(_ action: AgentAction, context: ForegroundContext?) {
-        guard !isRunning else { return }
+        guard !isRunning || navigationTask != nil else { return }
         switch action {
-        case .shortcut, .foregroundKey, .systemShortcut:
+        case .shortcut, .foregroundKey, .systemShortcut, .mediaPlayPause:
             guard canPost else { requestedPermission = .accessibility; return }
         case .appleMenu, .dictation, .finder, .qqMusic, .videoNavigation:
             guard canUseAccessibility else { requestedPermission = .accessibility; return }
         default: break
         }
+        if case .foregroundKey = action, context == nil { return }
         error = nil
+        if let context {
+            switch action {
+            case .videoNavigation:
+                guard canPost else { requestedPermission = .accessibility; return }
+                enqueueNavigation(action, in: context)
+                return
+            case .foregroundKey:
+                enqueueNavigation(action, in: context)
+                return
+            default: break
+            }
+        }
+        if navigationTask != nil { cancelGestures() }
         if case let .qqMusic(command) = action {
             guard canPost, let context, sameFocus(context) else { return }
             let previousArea = qqMusic.area(in: context)
@@ -1742,14 +1868,9 @@ final class RemoteModel {
         let generation = contextGeneration
         Task {
             defer { isRunning = false }
-            if let context, generation != contextGeneration || !context.matches(foreground()) { return }
+            if let context, generation != contextGeneration || !context.sameRoute(as: foreground()) { return }
             do {
-                if case let .videoNavigation(command) = action, let context {
-                    guard canPost else { requestedPermission = .accessibility; return }
-                    try await VideoNavigation.run(command, in: context, current: foreground)
-                } else {
-                    try await runAction(action, target)
-                }
+                try await runAction(action, target)
                 feedback = L10n.format("已执行：%@", String(describing: action.title))
             } catch {
                 self.error = error.localizedDescription
@@ -1856,6 +1977,7 @@ extension AgentAction {
         case .showDesktop: L10n.tr("显示桌面")
         case .volumeUp: L10n.tr("提高音量")
         case .volumeDown: L10n.tr("降低音量")
+        case .mediaPlayPause: L10n.tr("播放/暂停（媒体键）")
         case .mediaChooser: L10n.tr("媒体应用选择器")
         case .appSwitcher: L10n.tr("切换应用")
         }

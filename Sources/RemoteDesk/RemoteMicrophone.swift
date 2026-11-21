@@ -508,7 +508,7 @@ enum BlackHoleDevice {
 
 /// Sends mono PCM to the specific loopback device without changing system defaults.
 @MainActor
-private final class LoopbackOutput {
+final class LoopbackOutput {
     private struct BufferState {
         var pending: [Int16] = []
         var queuedByBuffer: [AudioQueueBufferRef: Int] = [:]

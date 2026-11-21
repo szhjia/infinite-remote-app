@@ -12,15 +12,24 @@ enum InputMonitorState: Equatable {
 }
 
 enum RemoteKeyboardCapture: Equatable {
-    case off, full, exceptF5, systemKeys
+    case off, full, exceptF5
+    case navigation([UInt64])
 
     var mappedUsages: [UInt64] {
-        let known: [UInt64] = [0x28, 0x29, 0x3E, 0x4A, 0x4F, 0x50, 0x51, 0x52, 0x65, 0x66, 0x80, 0x81, 0xF1]
+        let known: [UInt64] = [0x28, 0x29, 0x35, 0x3E, 0x4A, 0x4F, 0x50, 0x51, 0x52, 0x65, 0x66, 0x80, 0x81, 0xF1]
         switch self {
         case .off: return []
         case .full: return known
         case .exceptF5: return known.filter { $0 != 0x3E }
-        case .systemKeys: return [0x4A, 0x66]
+        case let .navigation(usages): return usages
+        }
+    }
+
+    /// Whether this capture hands remappable keys to the app, beyond the reserved system keys.
+    var takesOverKeyboard: Bool {
+        switch self {
+        case .full, .exceptF5: return true
+        case .off, .navigation: return false
         }
     }
 
@@ -251,7 +260,7 @@ final class HIDMonitor: RemoteInputSource {
         } else {
             keyMap.restore()
         }
-        onKeyboardCapture(seized || (mappedKeyboard != nil && appliedCapture != .systemKeys))
+        onKeyboardCapture(seized || (mappedKeyboard != nil && appliedCapture.takesOverKeyboard))
     }
 
     private func closeEndpoint(_ id: UInt64) {

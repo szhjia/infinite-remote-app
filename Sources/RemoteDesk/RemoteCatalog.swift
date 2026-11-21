@@ -173,9 +173,9 @@ struct RemoteDefinition {
         guard let rule = inputs.first(where: { $0.matches(input) }) else { return nil }
         if manifest.behavior.coalescedKeys.contains(rule.key) { return rule.key }
         // macOS can expose a keyboard array and its per-key element for the
-        // same arrow press. Only merge arrows whose rule accepts both forms.
+        // same physical press. A duplicate voice action can toggle dictation twice.
         guard rule.acceptsArray == true, let usage = input.keyboardUsage,
-              (0x4F...0x52).contains(usage) else { return nil }
+              (0x4F...0x52).contains(usage) || rule.key == "voice" else { return nil }
         return rule.key
     }
 

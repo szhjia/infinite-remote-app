@@ -120,6 +120,7 @@ public enum AgentAction: Codable, Equatable, Sendable {
     case showDesktop
     case volumeUp
     case volumeDown
+    case mediaPlayPause
     case mediaChooser
     case appSwitcher
     case finder(FinderCommand)
@@ -199,6 +200,8 @@ public struct AgentProfile: Identifiable, Codable, Equatable, Sendable {
     public var target: AppTarget?
     public var modelID: String?
     public var actions: [String: AgentAction]
+    // nil preserves the complete binding table from older personal profiles.
+    public var overriddenSlots: Set<String>?
 
     public init(id: String = UUID().uuidString, name: String, target: AppTarget?, actions: [String: AgentAction] = [:],
                 modelID: String? = nil) {

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon
 
 @MainActor
 enum SystemDictation {
@@ -7,10 +8,11 @@ enum SystemDictation {
     static let remoteMicrophoneInstructions = "在系统「键盘」设置中开启听写，并将麦克风来源设为 BlackHole 2ch。在输入框里按住遥控器语音键说话。"
 
     enum Failure: LocalizedError {
-        case permission, textInputRequired, unavailable, focusChanged, requestUnconfirmed
+        case permission, textInputRequired, unavailable, focusChanged, requestUnconfirmed, inactiveService
 
         var errorDescription: String? {
             switch self {
+            case .inactiveService: L10n.tr("当前应用显示正在听写，但系统听写服务尚未启动。请在输入框使用一次系统听写快捷键。")
             case .permission: L10n.tr("此动作需要「辅助功能」权限。")
             case .textInputRequired: L10n.tr("请将光标放进可编辑的文本框，再按语音键。")
             case .unavailable: L10n.tr("当前无法启动系统听写。请确认听写已开启。若此应用没有「开始听写」菜单，可使用快捷键兼容模式。")
@@ -20,20 +22,93 @@ enum SystemDictation {
         }
     }
 
-    static func start(in context: ForegroundContext) throws {
+    enum Outcome {
+        case requested, alreadyActive
+    }
+
+    enum MenuCommand {
+        case start, stop
+
+        init?(identifier: String?, localizedTitle: String?) {
+            switch identifier {
+            case "startDictation:": self = .start
+            case "stopDictation:": self = .stop
+            case nil, "":
+                switch localizedTitle?.trimmingCharacters(in: .init(charactersIn: ".…⋯ ")) {
+                case "Start Dictation", "开始听写", "開始聽寫": self = .start
+                case "Stop Dictation", "停止听写", "停止聽寫": self = .stop
+                default: return nil
+                }
+            default: return nil
+            }
+        }
+    }
+
+    static func start(in context: ForegroundContext) throws -> Outcome {
         guard AXIsProcessTrusted() else { throw Failure.permission }
         let app = AXUIElementCreateApplication(context.pid)
         limitTimeout(app)
-        guard let focus = Accessibility.element(app, kAXFocusedUIElementAttribute), acceptsTextInput(focus) else {
+        let initial = TextInputFocus.inspect(app)
+        guard initial.kind == .editable, let focus = initial.element else {
             throw Failure.textInputRequired
         }
-        guard let item = startItem(in: app), Accessibility.canPress(item) else { throw Failure.unavailable }
-        guard context.matches(ForegroundContext.current()),
-              let currentFocus = Accessibility.element(app, kAXFocusedUIElementAttribute),
+        guard let (command, item) = dictationItem(in: app), Accessibility.canPress(item) else { throw Failure.unavailable }
+        let serviceRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.inputmethod.ironwood").isEmpty
+        let shortcut = serviceRunning ? nil : registeredDictationShortcut()
+        let verified = TextInputFocus.inspect(app)
+        guard context.matches(ForegroundContext.currentWindow()),
+              verified.kind == .editable, let currentFocus = verified.element,
               CFEqual(focus, currentFocus),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == context.pid else { throw Failure.focusChanged }
+        if let shortcut {
+            // A closed Edit menu can keep stopDictation: even after the input method exits.
+            // Use the registered system trigger once, before sending any menu action.
+            guard CGPreflightPostEventAccess() else { throw Failure.permission }
+            try AgentRunner.post(keyCode: shortcut.keyCode, flags: shortcut.flags, pid: nil)
+            return .requested
+        }
+        if command == .stop {
+            guard serviceRunning else { throw Failure.inactiveService }
+            return .alreadyActive
+        }
         // An AX timeout can mean the app is already handling the request. Do not retry or send a shortcut.
         guard Accessibility.press(item) else { throw Failure.requestUnconfirmed }
+        return .requested
+    }
+
+    struct DictationShortcut {
+        let keyCode: UInt16
+        let flags: CGEventFlags
+
+        init?(preference: [String: Any]?, registrations: [[String: Any]]) {
+            guard let key = preference?["virtualKey"] as? Int, (0..<128).contains(key),
+                  let flags = preference?["modifiers"] as? UInt64 else { return nil }
+            let modifiers = CGEventFlags(rawValue: flags)
+            let supported: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
+            guard !modifiers.intersection([.maskCommand, .maskAlternate, .maskControl]).isEmpty,
+                  supported.isSuperset(of: modifiers) else { return nil }
+            var carbon = 0
+            if modifiers.contains(.maskCommand) { carbon |= cmdKey }
+            if modifiers.contains(.maskAlternate) { carbon |= optionKey }
+            if modifiers.contains(.maskControl) { carbon |= controlKey }
+            if modifiers.contains(.maskShift) { carbon |= shiftKey }
+            guard registrations.contains(where: {
+                $0[kHISymbolicHotKeyEnabled as String] as? Bool == true
+                    && $0[kHISymbolicHotKeyCode as String] as? Int == key
+                    && $0[kHISymbolicHotKeyModifiers as String] as? Int == carbon
+            }) else { return nil }
+            self.keyCode = UInt16(key)
+            self.flags = modifiers
+        }
+    }
+
+    private static func registeredDictationShortcut() -> DictationShortcut? {
+        guard CFPreferencesCopyAppValue("Dictation Enabled" as CFString, "com.apple.assistant.support" as CFString) as? Bool == true,
+              let preference = CFPreferencesCopyAppValue("CustomizedDictationHotKey" as CFString,
+                  "com.apple.speech.recognition.AppleSpeechRecognition.prefs" as CFString) as? [String: Any] else { return nil }
+        var items: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&items) == noErr, let list = items?.takeRetainedValue() as? [[String: Any]] else { return nil }
+        return DictationShortcut(preference: preference, registrations: list)
     }
 
     static func openKeyboardSettings() {
@@ -46,19 +121,7 @@ enum SystemDictation {
         }
     }
 
-    private static func acceptsTextInput(_ element: AXUIElement) -> Bool {
-        limitTimeout(element)
-        let role = Accessibility.string(element, kAXRoleAttribute)
-        guard role != kAXSecureTextFieldSubrole,
-              Accessibility.string(element, kAXSubroleAttribute) != kAXSecureTextFieldSubrole,
-              Accessibility.value(element, kAXEnabledAttribute) as? Bool != false else { return false }
-        if role == kAXTextFieldRole || role == kAXTextAreaRole { return true }
-        var settable = DarwinBoolean(false)
-        return AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success
-            && settable.boolValue
-    }
-
-    private static func startItem(in app: AXUIElement) -> AXUIElement? {
+    static func dictationItem(in app: AXUIElement) -> (MenuCommand, AXUIElement)? {
         guard let bar = Accessibility.element(app, kAXMenuBarAttribute) else { return nil }
         limitTimeout(bar)
         let deadline = ContinuousClock.now + .milliseconds(300)
@@ -76,23 +139,23 @@ enum SystemDictation {
         // Prefer the AppKit identifier observed in TextEdit and Chromium. Older apps can
         // expose only the localized title, so allow an exact, unique match inside Edit.
         let roots = editMenu.map { [$0] } ?? menus
-        var titleMatches: [AXUIElement] = []
+        var titleMatches: [(MenuCommand, AXUIElement)] = []
         for root in roots {
             guard ContinuousClock.now < deadline else { return nil }
             for menu in Accessibility.children(root) {
                 limitTimeout(menu)
-                for item in Accessibility.children(menu) {
+                for item in Accessibility.children(menu).reversed() {
                     guard ContinuousClock.now < deadline else { return nil }
                     limitTimeout(item)
                     let identifier = Accessibility.string(item, kAXIdentifierAttribute)
-                    if identifier == "startDictation:", Accessibility.string(item, kAXRoleAttribute) == kAXMenuItemRole {
-                        return item
+                    if let command = MenuCommand(identifier: identifier, localizedTitle: nil),
+                       Accessibility.string(item, kAXRoleAttribute) == kAXMenuItemRole {
+                        return (command, item)
                     }
                     guard editMenu != nil, identifier?.isEmpty != false,
-                          let title = Accessibility.string(item, kAXTitleAttribute),
-                          ["Start Dictation", "开始听写", "開始聽寫"].contains(title.trimmingCharacters(in: .init(charactersIn: ".…⋯ "))),
+                          let command = MenuCommand(identifier: identifier, localizedTitle: Accessibility.string(item, kAXTitleAttribute)),
                           Accessibility.string(item, kAXRoleAttribute) == kAXMenuItemRole else { continue }
-                    titleMatches.append(item)
+                    titleMatches.append((command, item))
                 }
             }
         }

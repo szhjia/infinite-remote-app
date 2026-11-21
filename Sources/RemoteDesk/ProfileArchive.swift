@@ -6,15 +6,17 @@ struct ProfileArchive: Codable {
     let name: String
     let modelID: String?
     let target: AppTarget?
+    let overriddenSlots: Set<String>?
     private(set) var actions: [String: AgentAction]
 
     // Version 1 archives predate explicit model associations.
     var associatedModelID: String { modelID ?? "xiaomi-2-pro" }
 
     init(_ profile: AgentProfile) {
-        version = profile.modelID == nil ? 1 : (profile.target == nil ? 2 : 3)
+        overriddenSlots = profile.overriddenSlots
+        version = overriddenSlots != nil ? 4 : profile.modelID == nil ? 1 : (profile.target == nil ? 2 : 3)
         modelID = profile.modelID
-        target = version == 3 ? profile.target.map { AppTarget(bundleID: $0.bundleID) } : nil
+        target = version >= 3 ? profile.target.map { AppTarget(bundleID: $0.bundleID) } : nil
         name = profile.name
         actions = profile.actions.filter { !$0.value.isRemovedVoiceBinding }
     }
@@ -28,10 +30,11 @@ struct ProfileArchive: Codable {
         var archive = try JSONDecoder().decode(Self.self, from: data)
         guard (archive.version == 1 && archive.modelID == nil && archive.target == nil)
                 || (archive.version == 2 && archive.modelID != nil && archive.target == nil)
-                || (archive.version == 3 && archive.modelID != nil
+                || ([3, 4].contains(archive.version) && archive.modelID != nil
                     && archive.target?.bundleID.isEmpty == false && archive.target?.path == nil) else {
             throw CocoaError(.fileReadCorruptFile)
         }
+        guard (archive.version == 4) == (archive.overriddenSlots != nil) else { throw CocoaError(.fileReadCorruptFile) }
         archive.actions = archive.actions.filter { !$0.value.isRemovedVoiceBinding }
         return archive
     }

@@ -10,6 +10,7 @@
         {
             "host": "www.douyin.com",
             "path": "/",
+            "playback": true,
             "actions": {
                 "ok-long": {"videoNavigation": {"_0": "fullScreen"}},
                 "back": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 53, "modifiers": [], "keyName": "Esc"}}}
@@ -18,6 +19,7 @@
         {
             "host": "douyin.com",
             "path": "/",
+            "playback": true,
             "actions": {
                 "ok-long": {"videoNavigation": {"_0": "fullScreen"}},
                 "back": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 53, "modifiers": [], "keyName": "Esc"}}}

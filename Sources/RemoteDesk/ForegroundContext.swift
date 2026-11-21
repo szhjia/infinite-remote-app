@@ -7,7 +7,29 @@ struct ForegroundContext {
     let pid: pid_t
     var window: AXUIElement?
 
-    static func current() -> Self? {
+    var textFocus = TextInputFocus.Result()
+    var videoPage: BuiltinAppMapping.Page?
+    var pageAddress: String?
+    var nativePlayback = false
+
+    func sameRoute(as other: Self?) -> Bool {
+        guard matches(other), let other,
+              nativePlayback == other.nativePlayback, textFocus.kind == other.textFocus.kind else { return false }
+        if pageAddress != other.pageAddress {
+            // A cold Youku homepage may first expose a window title, then its URL.
+            guard bundleID == BuiltinAppMapping.youkuBundleID, let page = videoPage, page.browsesContent,
+                  let next = other.videoPage, next.host == page.host, next.path == page.path,
+                  let before = pageAddress, let after = other.pageAddress,
+                  page.matchesWindowTitle(before), URL(string: after).map(page.matches) == true else { return false }
+        }
+        switch (textFocus.element, other.textFocus.element) {
+        case let (lhs?, rhs?): return CFEqual(lhs, rhs)
+        case (nil, nil): return true
+        default: return false
+        }
+    }
+
+    static func currentWindow() -> Self? {
         guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier else { return nil }
         let element = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(element, 0.15)
@@ -22,6 +44,25 @@ struct ForegroundContext {
             window = nil
         }
         return Self(bundleID: id, pid: app.processIdentifier, window: window)
+    }
+
+    static func current() -> Self? {
+        guard var context = currentWindow() else { return nil }
+        let id = context.bundleID
+        let element = AXUIElementCreateApplication(context.pid)
+        AXUIElementSetMessagingTimeout(element, 0.1)
+        guard AXIsProcessTrusted() else { return context }
+        context.textFocus = TextInputFocus.inspect(element)
+        if context.textFocus.kind == .other, let window = context.window {
+            if let mapping = BuiltinAppMapping.all.first(where: { $0.target.bundleID == id }), !mapping.pages.isEmpty {
+                let content = VideoNavigation.pageContent(in: context, among: mapping.pages)
+                context.videoPage = content?.page
+                context.pageAddress = content?.address
+            } else if NativePlayer.bundleIDs.contains(id) {
+                context.nativePlayback = NativePlayer.hasPlaybackSurface(in: window, bundleID: id)
+            }
+        }
+        return context
     }
 
     private static func soleYoukuHomeWindow(in app: AXUIElement) -> AXUIElement? {
@@ -49,6 +90,7 @@ struct ForegroundContext {
 @MainActor
 final class ForegroundObserver {
     private var activation: NSObjectProtocol?
+    private var preparedPID: pid_t?
     private var windowObserver: AXObserver?
     private let changed: @MainActor () -> Void
 
@@ -71,6 +113,10 @@ final class ForegroundObserver {
         // Youku's Electron client has crashed while publishing AX notifications
         // during playback window transitions. Resolve its window on key input.
         guard current.bundleIdentifier != BuiltinAppMapping.youkuBundleID else { return }
+        if preparedPID != current.processIdentifier {
+            preparedPID = current.processIdentifier
+            TextInputFocus.prepare(in: AXUIElementCreateApplication(current.processIdentifier))
+        }
         var observer: AXObserver?
         let result = AXObserverCreate(current.processIdentifier, { _, _, _, pointer in
             guard let pointer else { return }

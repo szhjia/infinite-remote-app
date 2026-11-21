@@ -33,6 +33,7 @@
         {
             "host": "bilipc.bilibili.com",
             "path": "/player.html",
+            "playback": true,
             "actions": {
                 "ok-double": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 2, "modifiers": [], "keyName": "D"}}},
                 "back": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 53, "modifiers": [], "keyName": "Esc"}}}

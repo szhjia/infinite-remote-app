@@ -23,6 +23,7 @@
         {
             "host": "cache.tv.qq.com",
             "path": "/mac/localplay.html",
+            "playback": true,
             "actions": {
                 "back-long": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 13, "modifiers": ["command"], "keyName": "W"}}}
             }

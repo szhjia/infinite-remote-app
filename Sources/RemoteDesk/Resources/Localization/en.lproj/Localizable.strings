@@ -618,3 +618,7 @@
 "上一集" = "Previous episode";
 "当前选集列表没有可操作的相邻剧集。" = "There is no available adjacent episode in the current list.";
 "无法打开选中的视频。" = "Could not open the selected video.";
+
+"当前应用显示正在听写，但系统听写服务尚未启动。请在输入框使用一次系统听写快捷键。" = "The app shows Dictation is active, but the system dictation service is not running. Use your macOS Dictation shortcut once in the text field.";
+"macOS 正在听写。" = "macOS Dictation is already active.";
+"已请求 macOS 听写。" = "Requested macOS Dictation.";

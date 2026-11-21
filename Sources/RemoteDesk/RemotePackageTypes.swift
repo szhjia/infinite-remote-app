@@ -128,7 +128,7 @@ extension AgentAction {
         case .openFinder, .finder, .codexConversation, .chatGPTDraft, .systemDictation, .voiceShortcut, .heldShortcut, .qqMusic, .videoNavigation:
             return false // These actions belong to the host's per-app configuration.
         case .openApp, .dictation, .displaySleep, .toggleDisplays, .appleMenu,
-             .lockScreen, .showDesktop, .volumeUp, .volumeDown, .mediaChooser, .appSwitcher:
+             .lockScreen, .showDesktop, .volumeUp, .volumeDown, .mediaPlayPause, .mediaChooser, .appSwitcher:
             return true
         }
     }

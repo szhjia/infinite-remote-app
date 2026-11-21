@@ -1,7 +1,11 @@
+import AppKit
 import Foundation
 import RemoteCore
 import Testing
 @testable import RemoteDesk
+
+private let navigationWithoutVoice = RemoteKeyboardCapture.navigation([0x35, 0x4A, 0x4F, 0x50, 0x51, 0x52, 0x66])
+private let navigationWithVoice = RemoteKeyboardCapture.navigation([0x35, 0x3E, 0x4A, 0x4F, 0x50, 0x51, 0x52, 0x66])
 
 @MainActor
 private final class RoutingFixture: RemoteInputSource {
@@ -11,6 +15,7 @@ private final class RoutingFixture: RemoteInputSource {
     var onAmbiguousDevices: (Set<DeviceID>) -> Void = { _ in }
     var onKeyboardCapture: (Bool) -> Void = { _ in }
     var selectedDevice: DeviceID?
+    var additionalCapturedOrigins: Set<RemoteInputOrigin> = []
     var captured = true
     var keyboardCapture: RemoteKeyboardCapture = .off
     var accessibilityAllowed = true
@@ -22,6 +27,8 @@ private final class RoutingFixture: RemoteInputSource {
     var voice: [(KeyboardShortcut, Bool)] = []
     var shortcutEdges: [(shortcut: KeyboardShortcut, down: Bool, pid: pid_t)] = []
     var systemDictationTargets: [Int32] = []
+    var dictationHandler: ((ForegroundContext) throws -> SystemDictation.Outcome)?
+    var systemDictationOutcome = SystemDictation.Outcome.requested
     var systemDictationFailure: SystemDictation.Failure?
     var microphoneBluetoothAuthorized = true
     var microphoneLoopbackAvailable = true
@@ -32,8 +39,8 @@ private final class RoutingFixture: RemoteInputSource {
     }
 
     func captures(_ input: InputCode, from source: RemoteInputOrigin?) -> Bool {
-        captured && source == origin && !(preservesNativeF5 && input.isKeyboardF5)
-            && (keyboardCapture != .systemKeys || keyboardCapture.maps(input))
+        captured && (source == origin || source.map(additionalCapturedOrigins.contains) == true) && !(preservesNativeF5 && input.isKeyboardF5)
+            && (keyboardCapture.takesOverKeyboard || keyboardCapture.maps(input))
     }
 
     func send(_ usage: Int, down: Bool) {
@@ -71,6 +78,7 @@ private final class RoutingFixture: RemoteInputSource {
                                 startSystemDictation: { context in
                                     self.systemDictationTargets.append(context.pid)
                                     if let failure = self.systemDictationFailure { throw failure }
+                                    return try self.dictationHandler?(context) ?? self.systemDictationOutcome
                                 },
                                 postVoice: { self.voice.append(($0, $1)) },
                                 postShortcutEdge: { self.shortcutEdges.append(($0, $1, $2)) },
@@ -78,6 +86,11 @@ private final class RoutingFixture: RemoteInputSource {
                                 microphoneRequirements: .init(bluetoothAuthorized: { self.microphoneBluetoothAuthorized },
                                                               loopbackAvailable: { self.microphoneLoopbackAvailable }),
                                 codexAccess: codexAccess,
+                                runVideo: { command, context, current in
+                                    try await Task.sleep(for: .milliseconds(10))
+                                    guard context.sameRoute(as: current()) else { throw AgentRunner.Failure.focusChanged }
+                                    self.executed.append((.videoNavigation(command), context.bundleID))
+                                },
                                 runAction: { self.executed.append(($0, $1?.bundleID)) })
         model.refreshPermissions()
         return model
@@ -211,7 +224,7 @@ func chatGPTScrollsImmediatelyRepeatsWhileHeldAndDoesNotLeakIntoOtherApps(experi
 
     fixture.focus = .init(bundleID: "com.tencent.xinWeChat", pid: 15)
     model.foregroundChanged()
-    #expect(fixture.keyboardCapture == .systemKeys)
+    #expect(fixture.keyboardCapture == navigationWithVoice)
     fixture.tap(0x52)
     fixture.tap(0x28)
     #expect(!model.isRunning)
@@ -344,15 +357,21 @@ func unconfiguredForegroundKeepsNativeKeysAndReservesHomeAndPower() async throws
     #expect(fixture.keyboardCapture == .full)
     fixture.focus = .init(bundleID: qq.bundleID, pid: 12)
     model.foregroundChanged()
-    #expect(fixture.keyboardCapture == .systemKeys)
+    #expect(fixture.keyboardCapture == navigationWithVoice)
     model.onSwitchApps = { Issue.record("Menu should follow native delivery") }
-    model.onShowMedia = { Issue.record("TV should follow native delivery") }
-    for usage in [0x52, 0x50, 0x4F, 0x51, 0x28, 0xF1, 0x80, 0x81, 0x65, 0x35, 0x3E] {
+    var chooser = 0
+    model.onShowMedia = { chooser += 1 }
+    for usage in [0x28, 0xF1, 0x80, 0x81, 0x65, 0x35] {
         fixture.tap(usage)
         #expect(!model.isRunning)
     }
     #expect(fixture.executed.isEmpty)
-    #expect(fixture.systemDictationTargets.isEmpty)
+    #expect(fixture.voice.isEmpty)
+    #expect(chooser == 1)
+    // The physical voice key keeps its app-level route so the default macOS dictation
+    // can serve any text field; its native F5 is held back from macOS.
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets == [12])
     #expect(fixture.voice.isEmpty)
 
     fixture.tap(0x4A)
@@ -373,15 +392,67 @@ func unconfiguredForegroundKeepsNativeKeysAndReservesHomeAndPower() async throws
     #expect(fixture.executed.last?.0 == AgentProfile.defaults.actions["ok"])
     #expect(fixture.executed.last?.1 == qq.bundleID)
     fixture.tap(0x3E)
-    #expect(fixture.systemDictationTargets == [12])
+    #expect(fixture.systemDictationTargets == [12, 12])
 
     fixture.focus = .init(bundleID: "example.unconfigured", pid: 13)
     model.foregroundChanged()
-    #expect(fixture.keyboardCapture == .systemKeys)
+    #expect(fixture.keyboardCapture == navigationWithVoice)
     model.setDiagnosing(true)
     #expect(fixture.keyboardCapture == .off)
     model.setDiagnosing(false)
-    #expect(fixture.keyboardCapture == .systemKeys)
+    #expect(fixture.keyboardCapture == navigationWithVoice)
+}
+
+@Test @MainActor
+func unconfiguredVoiceFollowsDefaultVoiceStateCaptureAndFailures() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    let model = fixture.model(in: folder)
+    fixture.focus = .init(bundleID: "com.tencent.xinWeChat", pid: 15)
+    model.foregroundChanged()
+    #expect(fixture.keyboardCapture == navigationWithVoice)
+
+    // Capture loss keeps the native F5 press instead of the menu-bar trigger.
+    fixture.captured = false
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets.isEmpty)
+    #expect(model.feedback == L10n.tr("当前设备无法可靠改绑，已保留原生按键。"))
+    fixture.captured = true
+
+    // A missing text field surfaces the system-dictation guidance instead of silence.
+    fixture.systemDictationFailure = .textInputRequired
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets == [15])
+    #expect(model.error == SystemDictation.Failure.textInputRequired.localizedDescription)
+    fixture.systemDictationFailure = nil
+
+    // A blocked remote microphone must not block the dictation trigger itself.
+    fixture.microphoneBluetoothAuthorized = false
+    fixture.systemDictationOutcome = .alreadyActive
+    model.refreshPermissions()
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets == [15, 15])
+    #expect(model.error == nil)
+    #expect(model.feedback?.contains(L10n.tr("macOS 正在听写。")) == true)
+    #expect(model.feedback?.contains(L10n.tr("遥控器麦克风需要蓝牙权限。")) == true)
+    fixture.systemDictationOutcome = .requested
+    fixture.microphoneBluetoothAuthorized = true
+    model.refreshPermissions()
+
+    // Disabling default voice releases F5 while keeping navigation capture.
+    try #require(model.setDefaultVoice(nil))
+    #expect(fixture.keyboardCapture == navigationWithoutVoice)
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets == [15, 15])
+    #expect(fixture.voice.isEmpty)
+
+    // Re-enabling routes the voice key through the app again.
+    try #require(model.setDefaultVoice(.systemDictation))
+    #expect(fixture.keyboardCapture == navigationWithVoice)
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets == [15, 15, 15])
+    #expect(fixture.voice.isEmpty)
 }
 
 @Test @MainActor
@@ -518,7 +589,7 @@ func musicAppsUseBundledShortcutsAndKeepSavedOverrides(bundleID: String) async t
 
     fixture.focus = .init(bundleID: "com.tencent.qq", pid: 13)
     reopened.foregroundChanged()
-    #expect(fixture.keyboardCapture == .systemKeys)
+    #expect(fixture.keyboardCapture == navigationWithVoice)
     fixture.tap(0x28)
     #expect(!reopened.isRunning)
     #expect(fixture.executed.count == expectedCount + 1)
@@ -647,8 +718,17 @@ func videoBrowseOnlyOpensKnownTitleLinksAndDisablesPlaybackGestures(bundleID: St
     #expect(page.isVideoLink(try #require(URL(string: video))))
     #expect(!page.isVideoLink(try #require(URL(string: "https://example.com/video/BV123"))))
     #expect(!page.isVideoLink(try #require(URL(string: "https://www.bilibili.com/account"))))
-    #expect(!page.matches(try #require(URL(string: home.replacingOccurrences(of: "/page/home", with: "/page/settings")
-        .replacingOccurrences(of: "/ku/webhome", with: "/video")))))
+    let altered = home.replacingOccurrences(of: "/page/home", with: "/page/settings")
+        .replacingOccurrences(of: "/ku/webhome", with: "/video")
+    if bundleID == BuiltinAppMapping.youkuBundleID {
+        // The Youku browse rule is intentionally a host-wide fallback, so a rule-level
+        // "does not match" check no longer holds. The player page must win by order
+        // so video URLs never resolve to the browse page.
+        let playerURL = try #require(URL(string: altered))
+        #expect(mapping.pages.first { $0.matches(playerURL) }?.episodeLinkNamePattern != nil)
+    } else {
+        #expect(!page.matches(try #require(URL(string: altered))))
+    }
     for slot in ["ok-long", "right-double", "up-long"] {
         #expect(page.controls(slot))
         #expect(page.actions[slot] == nil)
@@ -684,7 +764,7 @@ func videoBrowseOnlyOpensKnownTitleLinksAndDisablesPlaybackGestures(bundleID: St
     #else
     #expect(!model.apps.contains(AppTarget(bundleID: bundleID)))
     #expect(!MediaSettings.builtIn.contains { $0.id == bundleID })
-    #expect(fixture.keyboardCapture == .systemKeys)
+    #expect(fixture.keyboardCapture == navigationWithVoice)
     #endif
 }
 
@@ -720,6 +800,10 @@ func videoAppsRouteShortDoubleAndLongPressesToTheirOwnShortcuts(bundleID: String
     let fixture = RoutingFixture()
     let app = AppTarget(bundleID: bundleID)
     fixture.focus = .init(bundleID: bundleID, pid: 12)
+    let mapping = try #require(BuiltinAppMapping.all.first { $0.target.bundleID == fixture.focus.bundleID })
+    let player = try #require(mapping.pages.first { $0.playback == true })
+    fixture.focus.videoPage = player
+    fixture.focus.pageAddress = fixture.focus.videoPage?.path
     let model = fixture.model(in: folder)
     let playPause = KeyboardShortcut(keyCode: 49, modifiers: [], keyName: "Space")
     let rateUp = KeyboardShortcut(keyCode: 19, modifiers: [.shift], keyName: "2")
@@ -747,7 +831,7 @@ func videoAppsRouteShortDoubleAndLongPressesToTheirOwnShortcuts(bundleID: String
     let previousPart = KeyboardShortcut(keyCode: 33, modifiers: [], keyName: "[")
     let nextPart = KeyboardShortcut(keyCode: 30, modifiers: [], keyName: "]")
     let doubles: [(Int, AgentAction)] = switch bundleID {
-    case "com.iqiyi.player": [(0x4F, .shortcut(nextEpisode))]
+    case "com.iqiyi.player": [(0x50, .videoNavigation(.previousEpisode)), (0x4F, .videoNavigation(.nextEpisode))]
     case "com.youku.mac": [(0x50, .shortcut(previousEpisode)), (0x4F, .shortcut(nextEpisode))]
     case "com.bilibili.bilibiliPC": [(0x50, .shortcut(previousPart)), (0x4F, .shortcut(nextPart)), (0x52, up), (0x51, down)]
     default: []
@@ -774,7 +858,7 @@ func videoAppsRouteShortDoubleAndLongPressesToTheirOwnShortcuts(bundleID: String
     #expect(fixture.shortcutEdges.isEmpty)
     model.selectEditingApp(app)
     let boundDoubleSlots = model.editableActions.keys.filter { ["left-double", "right-double", "up-double", "down-double"].contains($0) }
-    #expect(boundDoubleSlots.count == doubles.count)
+    #expect(boundDoubleSlots.count == (bundleID == "com.iqiyi.player" ? 1 : doubles.count))
 }
 
 @Test(arguments: ["release", "focus", "replacement", "endpoint closed", "pause", "capture lost",
@@ -784,6 +868,10 @@ func bilibiliRightHoldEndsAtTheOriginalReceiver(_ interruption: String) async th
     defer { try? FileManager.default.removeItem(at: folder) }
     let fixture = RoutingFixture()
     fixture.focus = .init(bundleID: "com.bilibili.bilibiliPC", pid: 12)
+    let mapping = try #require(BuiltinAppMapping.all.first { $0.target.bundleID == fixture.focus.bundleID })
+    let player = try #require(mapping.pages.first { $0.playback == true })
+    fixture.focus.videoPage = player
+    fixture.focus.pageAddress = fixture.focus.videoPage?.path
     let model = fixture.model(in: folder)
     let right = KeyboardShortcut(keyCode: 124, modifiers: [], keyName: "→")
     if interruption == "uncaptured" { fixture.captured = false }
@@ -835,8 +923,12 @@ func systemDictationHonorsCaptureAndPermissionAndDoesNotFallBackToKeyEvents() th
     fixture.captured = true
     fixture.accessibilityAllowed = false
     model.refreshPermissions()
+    // Losing accessibility also collapses key capture, so the physical voice key
+    // keeps its native F5 delivery instead of dictation or key events. The
+    // permission prompt itself is covered by permissionsAreRequestedOnUse.
+    #expect(fixture.keyboardCapture == .off)
     fixture.tap(0x3E)
-    #expect(model.requestedPermission == .accessibility)
+    #expect(model.feedback == L10n.tr("当前设备无法可靠改绑，已保留原生按键。"))
     #expect(fixture.systemDictationTargets.isEmpty)
     fixture.accessibilityAllowed = true
     model.refreshPermissions()
@@ -899,9 +991,11 @@ func chatGPTUsesNativeF5UntilAnAppVoiceBindingIsSaved() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let fixture = RoutingFixture()
+    fixture.focus.textFocus.kind = .editable
     let model = fixture.model(in: folder)
     let shortcut = KeyboardShortcut(keyCode: 8, modifiers: [.control, .option], keyName: "C")
     fixture.focus = .init(bundleID: AppTarget.chatGPT.bundleID, pid: 14)
+    fixture.focus.textFocus.kind = .editable
     model.foregroundChanged()
     #expect(fixture.preservesNativeF5)
     fixture.tap(0x3E)
@@ -924,6 +1018,7 @@ func generalVoiceWorksInChatGPTUntilAnExplicitChatGPTBindingTakesPrecedence() th
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let fixture = RoutingFixture()
+    fixture.focus.textFocus.kind = .editable
     let model = fixture.model(in: folder)
     let shortcut = KeyboardShortcut(keyCode: 8, modifiers: [.control, .option], keyName: "C")
     #expect(!model.setDefaultVoice(.voiceShortcut(.weType, shortcut)))
@@ -937,6 +1032,7 @@ func generalVoiceWorksInChatGPTUntilAnExplicitChatGPTBindingTakesPrecedence() th
     #expect(fixture.voice.count == 2)
     fixture.captured = true
     fixture.focus = .init(bundleID: AppTarget.chatGPT.bundleID, pid: 14)
+    fixture.focus.textFocus.kind = .editable
     model.foregroundChanged()
     #expect(!fixture.preservesNativeF5)
     fixture.tap(0x3E)
@@ -953,9 +1049,11 @@ func generalVoiceWorksInChatGPTUntilAnExplicitChatGPTBindingTakesPrecedence() th
     disabled.selectEditingApp(.chatGPT)
     #expect(disabled.editableActions["voice"] == .chatGPTDraft)
     #expect(!fixture.preservesNativeF5)
-    #expect(fixture.keyboardCapture == .systemKeys)
+    #expect(fixture.keyboardCapture == navigationWithVoice)
     fixture.tap(0x3E)
-    #expect(fixture.voice.map(\.1) == [true, false, true, false])
+    // With the ChatGPT integration disabled, the app behaves like any unconfigured
+    // app: the default voice shortcut still serves the focused text field.
+    #expect(fixture.voice.map(\.1) == [true, false, true, false, true, false])
     #expect(fixture.voice.allSatisfy { $0.0 == shortcut })
 }
 
@@ -964,6 +1062,7 @@ func replacingDictationShortcutsKeepsDefaultAndAppBindingsIndependent() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let fixture = RoutingFixture()
+    fixture.focus.textFocus.kind = .editable
     let model = fixture.model(in: folder)
     let original = KeyboardShortcut(keyCode: 8, modifiers: [.control, .option], keyName: "C")
     let revisedDefault = KeyboardShortcut(keyCode: 40, modifiers: [.control, .option], keyName: "K")
@@ -984,6 +1083,7 @@ func replacingDictationShortcutsKeepsDefaultAndAppBindingsIndependent() throws {
     let editor = AppTarget(bundleID: "example.editor")
     try #require(reopened.addApp(editor))
     fixture.focus = .init(bundleID: editor.bundleID, pid: 12)
+    fixture.focus.textFocus.kind = .editable
     reopened.foregroundChanged()
     fixture.tap(0x3E)
     #expect(fixture.voice.map(\.0) == [revisedFinder, revisedFinder, revisedDefault, revisedDefault])
@@ -1069,9 +1169,13 @@ func deviceMapCoversOnlyKnownRemoteKeyboardUsages() {
     #expect(RemoteKeyboardCapture.full.maps(input(7, Int(UInt32.max), 0x28)))
     #expect(!RemoteKeyboardCapture.full.maps(input(7, 0x04, 1)))
     #expect(!RemoteKeyboardCapture.full.maps(input(12, 0xE9, 1)))
-    #expect(RemoteKeyboardCapture.systemKeys.mappedUsages == [0x4A, 0x66])
-    #expect(RemoteKeyboardCapture.systemKeys.maps(input(7, Int(UInt32.max), 0x4A)))
-    #expect(RemoteKeyboardCapture.systemKeys.maps(input(7, 0x66, 1)))
+    #expect(navigationWithoutVoice.maps(input(7, Int(UInt32.max), 0x4A)))
+    #expect(navigationWithoutVoice.maps(input(7, 0x66, 1)))
+    #expect(navigationWithVoice.maps(input(7, 0x3E, 1)))
+    #expect(navigationWithVoice.maps(input(7, 0x51, 1)))
+    #expect(navigationWithVoice.maps(input(7, Int(UInt32.max), 0x3E)))
+    #expect(!navigationWithVoice.takesOverKeyboard)
+    #expect(RemoteKeyboardCapture.exceptF5.takesOverKeyboard)
 }
 
 @MainActor
@@ -1295,4 +1399,317 @@ func rc003NegotiatesOnlyAfterControlThenAudioNotificationsAreConfirmed() {
     let callbacks: [ATVVNotificationSetup.Channel] = [.audio, .control, .control, .audio, .audio, .control]
     let accepted = callbacks.map { setup.confirm($0) }
     #expect(accepted == [false, true, false, true, false, false])
+}
+
+@Test(arguments: [(0x52, "up", 116), (0x51, "down", 121), (0x50, "left", 115), (0x4F, "right", 119)])
+@MainActor func genericDirectionsDeliverExactlyOneGesture(usage: Int, key: String, code: UInt16) async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    fixture.focus = .init(bundleID: "example.editor", pid: 32)
+    let model = fixture.model(in: folder)
+    fixture.tap(usage)
+    await waitForRouting(timeout: .seconds(10)) { fixture.executed.count == 1 }
+    #expect(fixture.executed.first?.0 == AgentProfile.defaults.actions[key])
+    fixture.doubleTap(usage)
+    await waitForRouting(timeout: .seconds(10)) { fixture.executed.count == 2 }
+    guard case let .foregroundKey(sent) = fixture.executed.last?.0 else {
+        Issue.record("Expected one navigation key"); return
+    }
+    #expect(sent.keyCode == code && sent.modifiers.isEmpty)
+    fixture.tap(usage)
+    fixture.focus = .init(bundleID: "example.editor", pid: 33)
+    model.foregroundChanged()
+    fixture.captured = false
+    fixture.doubleTap(usage)
+    try await Task.sleep(for: .milliseconds(85))
+    #expect(fixture.executed.count == 2)
+    fixture.captured = true
+    fixture.send(usage, down: true)
+    await waitForRouting(timeout: .seconds(10)) { fixture.executed.count >= 4 }
+    fixture.send(usage, down: false)
+    let released = fixture.executed.count
+    try await Task.sleep(for: .milliseconds(160))
+    #expect(fixture.executed.count == released)
+    #expect(fixture.executed.dropFirst(2).allSatisfy { $0.0 == AgentProfile.defaults.actions[key] })
+}
+
+@Test @MainActor func editedProfileKeepsHomeNavigationAndSerializesOpen() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    let app = AppTarget(bundleID: "com.bilibili.bilibiliPC")
+    let mapping = try #require(BuiltinAppMapping.all.first { $0.target == app })
+    fixture.focus = .init(bundleID: app.bundleID, pid: 27)
+    let home = try #require(mapping.pages.first { $0.browsesContent })
+    fixture.focus.videoPage = home
+    fixture.focus.pageAddress = "home"
+    let model = fixture.model(in: folder)
+    model.selectEditingApp(app)
+    model.setAction(.volumeDown, for: "plus")
+    try #require(model.saveConfigurationChanges(as: "Quiet"))
+    #expect(model.profile?.overriddenSlots == ["plus"])
+    let url = folder.appending(path: "export.json")
+    try ProfileArchive(try #require(model.profile)).write(to: url)
+    try #require(model.importProfile(try ProfileArchive.read(from: url), as: "Imported", discardingDraft: false))
+    fixture.tap(0x4F)
+    fixture.tap(0x4F)
+    fixture.tap(0x28)
+    await waitForRouting(timeout: .seconds(10)) { fixture.executed.count == 3 }
+    #expect(fixture.executed.map(\.0) == [.videoNavigation(.nextTitle), .videoNavigation(.nextTitle), .videoNavigation(.openTitle)])
+    fixture.tap(0x4F)
+    fixture.tap(0x28)
+    fixture.focus.textFocus.kind = .editable
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(fixture.executed.count == 3)
+    fixture.tap(0x28)
+    await waitForRouting(timeout: .seconds(10)) { fixture.executed.count == 4 }
+    #expect(fixture.executed.last?.0 == AgentProfile.defaults.actions["ok"])
+    model.setAction(nil, for: "ok")
+    try #require(model.saveConfigurationChanges())
+    fixture.focus.textFocus.kind = .other
+    fixture.tap(0x28)
+    #expect(!model.isRunning)
+    #expect(model.profile?.overriddenSlots == ["plus", "ok"])
+}
+
+@Test(arguments: ["com.colliderli.iina", "com.apple.QuickTimePlayerX", "com.apple.TV"])
+@MainActor func nativePlayerConfirmFollowsWindowAndTextFocus(bundleID: String) async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    fixture.focus = .init(bundleID: bundleID, pid: 94)
+    let model = fixture.model(in: folder)
+    for state in [false, true, true] {
+        fixture.focus.nativePlayback = state
+        if fixture.executed.count == 2 { fixture.focus.textFocus.kind = .editable }
+        fixture.tap(0x28)
+        await waitForRouting(timeout: .seconds(10)) { !model.isRunning }
+    }
+    let space = AgentAction.foregroundKey(.init(keyCode: 49, modifiers: [], keyName: "Space"))
+    let enter = try #require(AgentProfile.defaults.actions["ok"])
+    #expect(fixture.executed.map(\.0) == [enter, space, enter])
+    #expect(fixture.executed.allSatisfy { $0.1 == bundleID })
+}
+
+// Opt-in desktop acceptance. Only post to the named player when its focused
+// window contains the disposable test movie; ordinary test runs never send keys.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["IR_TEST_PLAYER"] != nil))
+@MainActor func foregroundPlayerReceivesRemoteConfirm() async throws {
+    let bundleID = try #require(ProcessInfo.processInfo.environment["IR_TEST_PLAYER"])
+    try #require(NativePlayer.bundleIDs.contains(bundleID))
+    let media = try #require(ProcessInfo.processInfo.environment["IR_TEST_MOVIE"])
+    let file = URL(fileURLWithPath: media).standardizedFileURL
+    try #require(file.lastPathComponent == "ir-player-acceptance.mp4" && FileManager.default.fileExists(atPath: file.path))
+    let app = try #require(NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID))
+    _ = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    await waitForRouting(timeout: .seconds(8)) {
+        guard let current = ForegroundContext.current(), current.bundleID == bundleID, let window = current.window else { return false }
+        return (Accessibility.string(window, "AXDocument") ?? "").contains(file.lastPathComponent)
+            || (Accessibility.string(window, "AXTitle") ?? "").contains("ir-player-acceptance")
+    }
+    let context = try #require(ForegroundContext.current())
+    try #require(context.bundleID == bundleID)
+    let window = try #require(context.window)
+    let doc = Accessibility.string(window, "AXDocument") ?? ""
+    let title = Accessibility.string(window, "AXTitle") ?? ""
+    try #require(URL(string: doc)?.deletingPathExtension().lastPathComponent == "ir-player-acceptance" || title == "ir-player-acceptance" || title == "ir-player-acceptance.mp4")
+    try #require(context.nativePlayback && context.textFocus.kind == .other)
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    seedInstalledLegacyModel(in: folder.appending(path: "RemoteModels"))
+    var sent: [AgentAction] = []
+    let model = RemoteModel(hid: fixture, storeURL: folder.appending(path: "configuration.json"),
+                            permissions: .init(postEvents: { true }, accessibility: { true }),
+                            runAction: { action, target in
+                                try #require(target?.bundleID == bundleID && context.sameRoute(as: ForegroundContext.current()))
+                                try await AgentRunner.run(action, target: target)
+                                sent.append(action)
+                            })
+    model.refreshPermissions()
+    fixture.tap(0x28)
+    await waitForRouting(timeout: .seconds(10)) { !sent.isEmpty }
+    #expect(sent == [.foregroundKey(.init(keyCode: 49, modifiers: [], keyName: "Space"))])
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["IR_TEST_BILIBILI_HOME"] == "1"))
+@MainActor func liveBilibiliHomeResolvesTwoMovesBeforeOpening() async throws {
+    let target = AppTarget(bundleID: "com.bilibili.bilibiliPC")
+    let url = try #require(AgentRunner.appURL(target))
+    let app = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    TextInputFocus.prepare(in: element)
+    let mapping = try #require(BuiltinAppMapping.all.first { $0.target == target })
+    let windows = Accessibility.value(element, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    for window in windows {
+        let candidate = ForegroundContext(bundleID: target.bundleID, pid: app.processIdentifier, window: window)
+        if VideoNavigation.page(in: candidate, among: mapping.pages)?.browsesContent == true {
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+            break
+        }
+    }
+    // A previous test may have left the empty homepage search field focused.
+    // Move out of that field without modifying an existing search or activating a link.
+    if let initial = ForegroundContext.current(), initial.bundleID == target.bundleID,
+       initial.textFocus.kind == .editable, let field = initial.textFocus.element,
+       Accessibility.string(field, "AXValue") == "",
+       VideoNavigation.page(in: initial, among: mapping.pages)?.browsesContent == true {
+        try AgentRunner.post(keyCode: 48, flags: [], pid: initial.pid)
+    }
+    await waitForRouting(timeout: .seconds(10)) { ForegroundContext.current()?.videoPage?.browsesContent == true }
+    let home = try #require(ForegroundContext.current())
+    try #require(home.bundleID == target.bundleID && home.videoPage?.browsesContent == true)
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    seedInstalledLegacyModel(in: folder.appending(path: "RemoteModels"))
+    var completed: [VideoNavigationCommand] = []
+    let model = RemoteModel(hid: fixture, storeURL: folder.appending(path: "configuration.json"),
+                            runVideo: { command, context, current in
+                                try await VideoNavigation.run(command, in: context, current: current)
+                                completed.append(command)
+                            }, runAction: AgentRunner.run)
+    model.refreshPermissions()
+    fixture.tap(0x4F)
+    fixture.tap(0x4F)
+    fixture.tap(0x28)
+    await waitForRouting(timeout: .seconds(15)) { !model.isRunning }
+    try #require(model.error == nil)
+    #expect(completed == [.nextTitle, .nextTitle, .openTitle])
+    await waitForRouting(timeout: .seconds(8)) { ForegroundContext.current()?.videoPage?.playback == true }
+    #expect(ForegroundContext.current()?.videoPage?.playback == true)
+}
+
+@MainActor @Test func dictationMenuRecognizesActiveSessionsAndIgnoresUnrelatedCommands() {
+    typealias Command = SystemDictation.MenuCommand
+    #expect(Command(identifier: "stopDictation:", localizedTitle: nil) == .stop)
+    #expect(Command(identifier: nil, localizedTitle: "Stop Dictation…") == .stop)
+    #expect(Command(identifier: "", localizedTitle: "停止听写") == .stop)
+    #expect(Command(identifier: nil, localizedTitle: "開始聽寫…") == .start)
+    #expect(Command(identifier: "other:", localizedTitle: "开始听写") == nil)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["IR_TEST_TEXTEDIT_DICTATION"] == "1"))
+@MainActor func textEditCanReuseAnActiveDictationSession() async throws {
+    let context = try #require(ForegroundContext.current())
+    try #require(context.bundleID == "com.apple.TextEdit")
+    let window = try #require(context.window)
+    try #require(Accessibility.string(window, kAXTitleAttribute)?.hasPrefix("ir-dictation-acceptance") == true)
+    let app = AXUIElementCreateApplication(context.pid)
+    try #require(SystemDictation.dictationItem(in: app)?.0 == .start)
+    try #require(try SystemDictation.start(in: context) == .requested)
+    defer {
+        if context.matches(ForegroundContext.currentWindow()),
+           let (command, item) = SystemDictation.dictationItem(in: app), command == .stop { _ = Accessibility.press(item) }
+    }
+    await waitForRouting(timeout: .seconds(8)) { SystemDictation.dictationItem(in: app)?.0 == .stop }
+    try #require(try SystemDictation.start(in: context) == .alreadyActive)
+    #expect(SystemDictation.dictationItem(in: app)?.0 == .stop)
+}
+
+@MainActor @Test func coldDictationRequiresAnEnabledMatchingShortcut() {
+    typealias Shortcut = SystemDictation.DictationShortcut
+    let modifiers = CGEventFlags([.maskAlternate, .maskControl])
+    let preference: [String: Any] = ["virtualKey": 38, "modifiers": NSNumber(value: modifiers.rawValue)]
+    var registered: [String: Any] = ["kHISymbolicHotKeyCode": 38, "kHISymbolicHotKeyModifiers": 6144, "kHISymbolicHotKeyEnabled": true]
+    #expect(Shortcut(preference: preference, registrations: [registered])?.flags == modifiers)
+    #expect(Shortcut(preference: preference, registrations: []) == nil)
+    registered["kHISymbolicHotKeyEnabled"] = false
+    #expect(Shortcut(preference: preference, registrations: [registered]) == nil)
+    registered["kHISymbolicHotKeyEnabled"] = true
+    registered["kHISymbolicHotKeyCode"] = 37
+    #expect(Shortcut(preference: preference, registrations: [registered]) == nil)
+    #expect(Shortcut(preference: ["virtualKey": 37, "modifiers": 0], registrations: [registered]) == nil)
+}
+
+// Opt in with mono, 16 kHz, signed 16-bit little-endian PCM of “今天我们测试语音输入”.
+// Exercise the same output queue as the remote. Only the disposable front document may receive text.
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["IR_TEST_DICTATION_PCM"] != nil))
+func dictationInsertsSpokenChineseIntoTextEdit() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["IR_TEST_DICTATION_PCM"])
+    let data = try Data(contentsOf: URL(fileURLWithPath: path))
+    try #require(data.count >= 32_000 && data.count <= 320_000 && data.count.isMultiple(of: 2))
+    let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+    let file = FileManager.default.temporaryDirectory.appending(path: "ir-dictation-acceptance-\(UUID().uuidString).txt")
+    try "听写验收\n".write(to: file, atomically: true, encoding: .utf8)
+    let editor = try #require(NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit"))
+    _ = try await NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+    await waitForRouting(timeout: .seconds(5)) {
+        guard let context = ForegroundContext.current(), context.bundleID == "com.apple.TextEdit",
+              let window = context.window, let document = Accessibility.string(window, kAXDocumentAttribute) else { return false }
+        return URL(string: document)?.lastPathComponent == file.lastPathComponent
+    }
+    let context = try #require(ForegroundContext.current())
+    let window = try #require(context.window)
+    try #require(context.bundleID == "com.apple.TextEdit")
+    let document = try #require(Accessibility.string(window, kAXDocumentAttribute))
+    try #require(URL(string: document)?.lastPathComponent == file.lastPathComponent)
+    let field = try #require(context.textFocus.element)
+    let text = try #require(Accessibility.string(field, kAXValueAttribute))
+    let phrase = "今天我们测试语音输入"
+    try #require(!text.contains(phrase))
+    let app = AXUIElementCreateApplication(context.pid)
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    let model = fixture.model(in: folder)
+    fixture.focus = context
+    model.foregroundChanged()
+    var outcome: SystemDictation.Outcome?
+    fixture.dictationHandler = {
+        let result = try SystemDictation.start(in: $0)
+        outcome = result
+        return result
+    }
+    let array = InputCode(collectionPage: 1, collectionUsage: 6, page: 7, usage: Int(UInt32.max), report: 1, value: 62)
+    let arrayOrigin = RemoteInputOrigin(endpoint: fixture.origin.endpoint, cookie: 5)
+    fixture.additionalCapturedOrigins.insert(arrayOrigin)
+    fixture.onEvent(fixture.device, .pressed(array, origin: arrayOrigin))
+    try await Task.sleep(for: .milliseconds(30))
+    fixture.send(62, down: true)
+    defer {
+        fixture.onEvent(fixture.device, .released(array, origin: arrayOrigin))
+        fixture.send(62, down: false)
+        if outcome == .requested, context.matches(ForegroundContext.currentWindow()),
+           let (command, item) = SystemDictation.dictationItem(in: app), command == .stop { _ = Accessibility.press(item) }
+    }
+    try #require(fixture.systemDictationTargets == [context.pid])
+    try #require(model.error == nil && outcome != nil)
+    try await Task.sleep(for: .seconds(2))
+    let output = LoopbackOutput()
+    try #require(output.start())
+    defer { output.stop() }
+    for start in stride(from: 0, to: samples.count, by: 960) {
+        try #require(context.sameRoute(as: ForegroundContext.current()))
+        try #require(output.write(Array(samples[start..<min(start + 960, samples.count)])))
+        try await Task.sleep(for: .milliseconds(60))
+    }
+    await waitForRouting(timeout: .seconds(10)) { Accessibility.string(field, kAXValueAttribute)?.contains(phrase) == true }
+    #expect(Accessibility.string(field, kAXValueAttribute)?.contains(phrase) == true)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func mirroredVoiceReportsStartDictationOncePerPhysicalHold(arrayFirst: Bool) throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    let model = fixture.model(in: folder)
+    fixture.focus = .init(bundleID: "com.apple.TextEdit", pid: 42)
+    model.foregroundChanged()
+    let arrayOrigin = RemoteInputOrigin(endpoint: fixture.origin.endpoint, cookie: 5)
+    fixture.additionalCapturedOrigins.insert(arrayOrigin)
+    let array = InputCode(collectionPage: 1, collectionUsage: 6, page: 7, usage: Int(UInt32.max), report: 1, value: 62)
+    let direct = InputCode(collectionPage: 1, collectionUsage: 6, page: 7, usage: 62, report: 1, value: 1)
+    let first = arrayFirst ? (array, arrayOrigin) : (direct, fixture.origin)
+    let second = arrayFirst ? (direct, fixture.origin) : (array, arrayOrigin)
+    for press in 1...2 {
+        fixture.onEvent(fixture.device, .pressed(first.0, origin: first.1))
+        fixture.onEvent(fixture.device, .pressed(second.0, origin: second.1))
+        #expect(fixture.systemDictationTargets == Array(repeating: 42, count: press))
+        fixture.onEvent(fixture.device, .released(first.0, origin: first.1))
+        #expect(model.pressedHardwareKey == "voice")
+        fixture.onEvent(fixture.device, .released(second.0, origin: second.1))
+        #expect(model.pressedHardwareKey == nil)
+    }
 }

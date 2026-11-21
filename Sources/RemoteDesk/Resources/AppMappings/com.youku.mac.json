@@ -11,10 +11,25 @@
     "pages": [
         {
             "host": "iku.youku.com",
+            "path": "/",
+            "pathPrefix": "/video",
+            "playback": true,
+            "episodeLinkNamePattern": "第\\s*([0-9]{1,4})\\s*集",
+            "actions": {
+                "ok-long": {"videoNavigation": {"_0": "fullScreen"}},
+                "back": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 53, "modifiers": [], "keyName": "Esc"}}},
+                "back-long": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 13, "modifiers": ["command"], "keyName": "W"}}}
+            }
+        },
+        {
+            "host": "iku.youku.com",
             "path": "/ku/webhome",
-            "windowTitle": "优酷-热门独播剧集综艺电影在线观看-为好内容全力以赴",
+            "matchAnyPath": true,
+            "titlePrefix": "优酷-",
             "videoLinkHost": "v.youku.com",
             "videoLinkPathPrefix": "/video",
+            "videoLinkNamePattern": "(剧|影|漫|综|纪|短剧)[・\\s]",
+            "videoLinkExcludePattern": "广告",
             "actions": {
                 "menu": {"videoNavigation": {"_0": "nextTitle"}},
                 "menu-long": {"appSwitcher": {}},
@@ -23,15 +38,6 @@
                 "left": {"videoNavigation": {"_0": "previousTitle"}},
                 "up": {"videoNavigation": {"_0": "previousTitle"}},
                 "ok": {"videoNavigation": {"_0": "openTitle"}}
-            }
-        },
-        {
-            "host": "iku.youku.com",
-            "path": "/video",
-            "actions": {
-                "ok-long": {"videoNavigation": {"_0": "fullScreen"}},
-                "back": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 53, "modifiers": [], "keyName": "Esc"}}},
-                "back-long": {"shortcut": {"_0": {"platform": "macOS", "keyCode": 13, "modifiers": ["command"], "keyName": "W"}}}
             }
         }
     ]
