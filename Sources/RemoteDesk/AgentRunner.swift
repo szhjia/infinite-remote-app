@@ -7,8 +7,9 @@ import RemoteCore
 @MainActor
 enum AgentRunner {
     static let finder = FinderNavigation()
-    static let isChatGPTEnabled = Bundle.main.object(forInfoDictionaryKey: "InfiniteRemoteChatGPTEnabled") as? Bool ?? true
-    private static let remoteEventTag: Int64 = 0x52444B4559
+    static let isChatGPTEnabled = Bundle.main
+        .object(forInfoDictionaryKey: "InfiniteRemoteChatGPTEnabled") as? Bool ?? true
+    private static let remoteEventTag: Int64 = 0x52_444B_4559
 
     enum Failure: LocalizedError {
         case missingApp, permission, unsupportedKey, unsupportedAction, focusChanged
@@ -24,11 +25,12 @@ enum AgentRunner {
     }
 
     static func appURL(_ target: AppTarget?) -> URL? {
-        guard let target else { return nil }
-        guard isChatGPTEnabled || target.bundleID != AppTarget.chatGPT.bundleID else { return nil }
+        guard let target, isChatGPTEnabled || target.bundleID != AppTarget.chatGPT.bundleID else { return nil }
         if let path = target.path {
             let url = URL(fileURLWithPath: path)
-            if Bundle(url: url)?.bundleIdentifier == target.bundleID { return url }
+            if Bundle(url: url)?.bundleIdentifier == target.bundleID {
+                return url
+            }
         }
         return NSWorkspace.shared.urlForApplication(withBundleIdentifier: target.bundleID)
     }
@@ -36,45 +38,64 @@ enum AgentRunner {
     static func run(_ action: AgentAction, target: AppTarget?) async throws {
         switch action {
         case .openFinder:
-            let app = try await openApp(.finder)
-            if !raiseWindow(of: app) {
-                if AXIsProcessTrusted(), CGPreflightPostEventAccess(), NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
-                    try post(keyCode: UInt16(kVK_ANSI_N), flags: .maskCommand, pid: app.processIdentifier)
-                } else if !AXIsProcessTrusted() {
-                    NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser)
-                }
-            }
+            try await openFinder()
         case .openApp:
             let app = try await openApp(target)
             _ = raiseWindow(of: app)
         case let .shortcut(shortcut):
-            guard shortcut.platform == "macOS" else { throw Failure.unsupportedKey }
-            guard CGPreflightPostEventAccess() else { throw Failure.permission }
-            guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == target?.bundleID else {
-                throw Failure.focusChanged
-            }
-            try post(shortcut, pid: app.processIdentifier)
+            try postFrontmostShortcut(shortcut) { $0.bundleIdentifier == target?.bundleID }
+        case let .foregroundKey(shortcut):
+            try postFrontmostShortcut(shortcut) { target == nil || $0.bundleIdentifier == target?.bundleID }
+        case let .finder(command):
+            try runFinder(command)
         case .toggleDisplays:
             try await DisplayToggle.shared.toggle()
         case .displaySleep:
             try await SystemActions.sleepDisplay()
+        case .appleMenu, .systemShortcut, .lockScreen, .showDesktop, .volumeUp, .volumeDown, .mediaPlayPause:
+            try runSystemAction(action)
+        case .mediaChooser, .appSwitcher, .dictation, .openLink, .chatBar, .nextAgent,
+             .codexConversation, .chatGPTDraft, .systemDictation, .voiceShortcut, .heldShortcut, .qqMusic,
+             .videoNavigation:
+            throw Failure.unsupportedAction
+        }
+    }
+
+    private static func openFinder() async throws {
+        let app = try await openApp(.finder)
+        guard !raiseWindow(of: app) else { return }
+        if AXIsProcessTrusted(), CGPreflightPostEventAccess(),
+           NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
+            try post(keyCode: UInt16(kVK_ANSI_N), flags: .maskCommand, pid: app.processIdentifier)
+        } else if !AXIsProcessTrusted() {
+            NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser)
+        }
+    }
+
+    private static func postFrontmostShortcut(
+        _ shortcut: KeyboardShortcut,
+        matching matches: (NSRunningApplication) -> Bool
+    ) throws {
+        guard shortcut.platform == "macOS" else { throw Failure.unsupportedKey }
+        guard CGPreflightPostEventAccess() else { throw Failure.permission }
+        guard let app = NSWorkspace.shared.frontmostApplication, matches(app) else { throw Failure.focusChanged }
+        try post(shortcut, pid: app.processIdentifier)
+    }
+
+    private static func runFinder(_ command: FinderCommand) throws {
+        guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else { throw Failure.permission }
+        guard let context = ForegroundContext.current(), context.bundleID == AppTarget.finder.bundleID else {
+            throw Failure.focusChanged
+        }
+        try finder.run(command, in: context)
+    }
+
+    private static func runSystemAction(_ action: AgentAction) throws {
+        switch action {
         case .appleMenu:
             try SystemActions.openAppleMenu()
         case let .systemShortcut(shortcut):
             try SystemActions.send(shortcut)
-        case let .foregroundKey(shortcut):
-            guard shortcut.platform == "macOS" else { throw Failure.unsupportedKey }
-            guard CGPreflightPostEventAccess() else { throw Failure.permission }
-            guard let app = NSWorkspace.shared.frontmostApplication, target == nil || app.bundleIdentifier == target?.bundleID else {
-                throw Failure.focusChanged
-            }
-            try post(shortcut, pid: app.processIdentifier)
-        case let .finder(command):
-            guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else { throw Failure.permission }
-            guard let context = ForegroundContext.current(), context.bundleID == AppTarget.finder.bundleID else {
-                throw Failure.focusChanged
-            }
-            try finder.run(command, in: context)
         case .lockScreen:
             try SystemActions.lockScreen()
         case .showDesktop:
@@ -83,8 +104,7 @@ enum AgentRunner {
             try SystemActions.changeVolume(up: action == .volumeUp)
         case .mediaPlayPause:
             try SystemActions.sendMediaKey(NX_KEYTYPE_PLAY)
-        case .mediaChooser, .appSwitcher, .dictation, .openLink, .chatBar, .nextAgent,
-             .codexConversation, .chatGPTDraft, .systemDictation, .voiceShortcut, .heldShortcut, .qqMusic, .videoNavigation:
+        default:
             throw Failure.unsupportedAction
         }
     }
@@ -100,8 +120,8 @@ enum AgentRunner {
         guard AXIsProcessTrusted() else { return false }
         let application = AXUIElementCreateApplication(app.processIdentifier)
         let window = Accessibility.element(application, kAXFocusedWindowAttribute)
-                ?? Accessibility.element(application, kAXMainWindowAttribute)
-                ?? (Accessibility.value(application, kAXWindowsAttribute) as? [AXUIElement])?.first
+            ?? Accessibility.element(application, kAXMainWindowAttribute)
+            ?? (Accessibility.value(application, kAXWindowsAttribute) as? [AXUIElement])?.first
         guard let window else { return false }
         if Accessibility.value(window, kAXMinimizedAttribute) as? Bool == true {
             AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
@@ -112,10 +132,18 @@ enum AgentRunner {
 
     private static func flags(for shortcut: KeyboardShortcut) -> CGEventFlags {
         var flags: CGEventFlags = []
-        if shortcut.modifiers.contains(.command) { flags.insert(.maskCommand) }
-        if shortcut.modifiers.contains(.shift) { flags.insert(.maskShift) }
-        if shortcut.modifiers.contains(.option) { flags.insert(.maskAlternate) }
-        if shortcut.modifiers.contains(.control) { flags.insert(.maskControl) }
+        if shortcut.modifiers.contains(.command) {
+            flags.insert(.maskCommand)
+        }
+        if shortcut.modifiers.contains(.shift) {
+            flags.insert(.maskShift)
+        }
+        if shortcut.modifiers.contains(.option) {
+            flags.insert(.maskAlternate)
+        }
+        if shortcut.modifiers.contains(.control) {
+            flags.insert(.maskControl)
+        }
         return flags
     }
 
@@ -141,14 +169,14 @@ enum AgentRunner {
     }
 
     static func post(keyCode: UInt16, flags: CGEventFlags, pid: pid_t?) throws {
-        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) else {
+        guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) else {
             throw Failure.unsupportedKey
         }
-        down.flags = flags
-        up.flags = flags
-        postRemoteEvent(down, pid: pid)
-        postRemoteEvent(up, pid: pid)
+        keyDown.flags = flags
+        keyUp.flags = flags
+        postRemoteEvent(keyDown, pid: pid)
+        postRemoteEvent(keyUp, pid: pid)
     }
 
     static func isRemoteEvent(_ event: CGEvent?) -> Bool {

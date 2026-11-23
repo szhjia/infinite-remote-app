@@ -9,8 +9,10 @@ struct ProfileArchive: Codable {
     let overriddenSlots: Set<String>?
     private(set) var actions: [String: AgentAction]
 
-    // Version 1 archives predate explicit model associations.
-    var associatedModelID: String { modelID ?? "xiaomi-2-pro" }
+    /// Version 1 archives predate explicit model associations.
+    var associatedModelID: String {
+        modelID ?? "xiaomi-2-pro"
+    }
 
     init(_ profile: AgentProfile) {
         overriddenSlots = profile.overriddenSlots
@@ -20,6 +22,7 @@ struct ProfileArchive: Codable {
         name = profile.name
         actions = profile.actions.filter { !$0.value.isRemovedVoiceBinding }
     }
+
     static func read(from url: URL) throws -> Self {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
@@ -29,12 +32,10 @@ struct ProfileArchive: Codable {
         }
         var archive = try JSONDecoder().decode(Self.self, from: data)
         guard (archive.version == 1 && archive.modelID == nil && archive.target == nil)
-                || (archive.version == 2 && archive.modelID != nil && archive.target == nil)
-                || ([3, 4].contains(archive.version) && archive.modelID != nil
-                    && archive.target?.bundleID.isEmpty == false && archive.target?.path == nil) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        guard (archive.version == 4) == (archive.overriddenSlots != nil) else { throw CocoaError(.fileReadCorruptFile) }
+            || (archive.version == 2 && archive.modelID != nil && archive.target == nil)
+            || ([3, 4].contains(archive.version) && archive.modelID != nil
+                && archive.target?.bundleID.isEmpty == false && archive.target?.path == nil),
+            (archive.version == 4) == (archive.overriddenSlots != nil) else { throw CocoaError(.fileReadCorruptFile) }
         archive.actions = archive.actions.filter { !$0.value.isRemovedVoiceBinding }
         return archive
     }

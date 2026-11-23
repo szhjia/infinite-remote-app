@@ -66,8 +66,10 @@ final class DictationController {
     private var task: Task<Void, Never>?
     private var session: (any DictationSession)?
 
-    init(holdDelay: Duration = .milliseconds(250),
-         begin: @escaping @MainActor () throws -> any DictationSession = CodexDictationSession.begin) {
+    init(
+        holdDelay: Duration = .milliseconds(250),
+        begin: @escaping @MainActor () throws -> any DictationSession = CodexDictationSession.begin
+    ) {
         self.holdDelay = holdDelay
         self.begin = begin
     }
@@ -110,37 +112,41 @@ final class DictationController {
         case .starting:
             cancel(DictationFailure.recordingNotConfirmed.localizedDescription)
         case .recording:
-            task?.cancel()
-            guard let session else { return }
-            do {
-                try session.stop()
-                phase = .transcribing
-            } catch {
-                cancel(error.localizedDescription)
-                return
-            }
-            task = Task { [weak self] in
-                guard let self else { return }
-                do {
-                    try await wait(upTo: .seconds(20), failure: .transcriptNotConfirmed) {
-                        switch try session.submitTranscriptIfReady() {
-                        case .waitingForTranscript: return false
-                        case .awaitingConfirmation:
-                            phase = .submitting
-                            return false
-                        case .confirmed: return true
-                        }
-                    }
-                    self.session = nil
-                    phase = .sent
-                } catch is CancellationError {
-                    return
-                } catch {
-                    cancel(error.localizedDescription)
-                }
-            }
+            stopAndTranscribe()
         default:
             break
+        }
+    }
+
+    private func stopAndTranscribe() {
+        task?.cancel()
+        guard let session else { return }
+        do {
+            try session.stop()
+            phase = .transcribing
+        } catch {
+            cancel(error.localizedDescription)
+            return
+        }
+        task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await wait(upTo: .seconds(20), failure: .transcriptNotConfirmed) {
+                    switch try session.submitTranscriptIfReady() {
+                    case .waitingForTranscript: return false
+                    case .awaitingConfirmation:
+                        phase = .submitting
+                        return false
+                    case .confirmed: return true
+                    }
+                }
+                self.session = nil
+                phase = .sent
+            } catch is CancellationError {
+                return
+            } catch {
+                cancel(error.localizedDescription)
+            }
         }
     }
 
@@ -149,17 +155,26 @@ final class DictationController {
         let submitted = phase == .submitting
         task?.cancel()
         task = nil
-        if !submitted { session?.cancel() }
+        if !submitted {
+            session?.cancel()
+        }
         session = nil
-        phase = submitted ? .failed(DictationFailure.submitFailed.localizedDescription) : reason.map(Phase.failed) ?? .idle
+        phase = submitted ? .failed(DictationFailure.submitFailed.localizedDescription) : reason
+            .map(Phase.failed) ?? .idle
     }
 
-    private func wait(upTo timeout: Duration, failure: DictationFailure, until condition: () throws -> Bool) async throws {
+    private func wait(
+        upTo timeout: Duration,
+        failure: DictationFailure,
+        until condition: () throws -> Bool
+    ) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         repeat {
             try Task.checkCancellation()
-            if try condition() { return }
+            if try condition() {
+                return
+            }
             try await Task.sleep(for: .milliseconds(100))
         } while clock.now < deadline
         throw failure
@@ -187,8 +202,14 @@ final class CodexDictationSession: DictationSession {
     private var observedTranscribing = false
     private var submitRequested = false
 
-    private init(app: AXUIElement, pid: pid_t, window: AXUIElement, webArea: AXUIElement,
-                 route: URL, editor: AXUIElement) {
+    private init(
+        app: AXUIElement,
+        pid: pid_t,
+        window: AXUIElement,
+        webArea: AXUIElement,
+        route: URL,
+        editor: AXUIElement
+    ) {
         self.app = app
         self.pid = pid
         self.window = window
@@ -221,21 +242,28 @@ final class CodexDictationSession: DictationSession {
               Accessibility.canPress(start) else { throw DictationFailure.composerUnavailable }
         guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               Accessibility.value(send, kAXEnabledAttribute) as? Bool == false else { throw DictationFailure.draft }
-        let session = CodexDictationSession(app: app, pid: pid, window: window, webArea: area, route: route, editor: editor)
+        let session = CodexDictationSession(
+            app: app,
+            pid: pid,
+            window: window,
+            webArea: area,
+            route: route,
+            editor: editor
+        )
         _ = try session.currentElements()
         guard Accessibility.press(start) else { throw DictationFailure.startRejected }
         return session
     }
 
     func isRecording() throws -> Bool {
-        guard let stop = Self.button(Control.stop, in: try currentElements()) else { return false }
+        guard let stop = try Self.button(Control.stop, in: currentElements()) else { return false }
         return Accessibility.canPress(stop)
     }
 
     func stop() throws {
-        guard let stop = Self.button(Control.stop, in: try currentElements()), Accessibility.canPress(stop),
+        guard let stop = try Self.button(Control.stop, in: currentElements()), Accessibility.canPress(stop),
               Accessibility.press(stop) else { throw DictationFailure.recordingNotConfirmed }
-        observedTranscribing = Self.button(Control.transcribing, in: try currentElements()) != nil
+        observedTranscribing = try Self.button(Control.transcribing, in: currentElements()) != nil
     }
 
     func submitTranscriptIfReady() throws -> DictationSubmission {
@@ -254,7 +282,8 @@ final class CodexDictationSession: DictationSession {
               CFEqual(editor, current), let transcript = Accessibility.string(editor, kAXValueAttribute),
               !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               Self.button(Control.start, in: nodes) != nil,
-              let send = Self.button(Control.send, in: nodes), Accessibility.canPress(send) else { return .waitingForTranscript }
+              let send = Self.button(Control.send, in: nodes),
+              Accessibility.canPress(send) else { return .waitingForTranscript }
         // Recheck the same route, editor and value immediately before invoking the exact send control.
         let rechecked = try currentElements()
         guard let currentEditor = Self.composer(in: rechecked), CFEqual(editor, currentEditor),
@@ -318,7 +347,7 @@ final class CodexDictationSession: DictationSession {
         while let node = stack.popLast(), found.count < 600 {
             found.append(node)
             let role = Accessibility.string(node, kAXRoleAttribute)
-            if role != kAXStaticTextRole && role != kAXButtonRole && role != kAXTextAreaRole {
+            if role != kAXStaticTextRole, role != kAXButtonRole, role != kAXTextAreaRole {
                 stack.append(contentsOf: Accessibility.children(node))
             }
         }

@@ -13,10 +13,14 @@ public struct DeviceID: Codable, Hashable, Sendable {
         self.serial = serial
     }
 
-    // Compatibility predicate used only to migrate pre-package configurations.
-    public var isSupportedRemote: Bool { vendor == 0x2717 && product == 0x32B8 }
+    /// Compatibility predicate used only to migrate pre-package configurations.
+    public var isSupportedRemote: Bool {
+        vendor == 0x2717 && product == 0x32B8
+    }
 
-    public var modelCode: String { String(format: "%04X:%04X", vendor, product) }
+    public var modelCode: String {
+        String(format: "%04X:%04X", vendor, product)
+    }
 }
 
 public struct InputCode: Codable, Hashable, Sendable {
@@ -39,7 +43,6 @@ public struct InputCode: Codable, Hashable, Sendable {
     public var label: String {
         String(format: "%02X:%02X / %02X:%02X · R%d · %d", collectionPage, collectionUsage, page, usage, report, value)
     }
-
 }
 
 public enum RemoteLayout: String, Codable, CaseIterable, Sendable {
@@ -61,9 +64,17 @@ public struct RemoteMap: Codable, Equatable, Sendable {
         keys.append(LearnedKey(slot: slot, input: code))
     }
 
-    public mutating func forget(_ slot: String) { keys.removeAll { $0.slot == slot } }
-    public func input(for slot: String) -> InputCode? { keys.first { $0.slot == slot }?.input }
-    public func slot(for input: InputCode) -> String? { keys.first { $0.input == input }?.slot }
+    public mutating func forget(_ slot: String) {
+        keys.removeAll { $0.slot == slot }
+    }
+
+    public func input(for slot: String) -> InputCode? {
+        keys.first { $0.slot == slot }?.input
+    }
+
+    public func slot(for input: InputCode) -> String? {
+        keys.first { $0.input == input }?.slot
+    }
 }
 
 public struct KeyboardShortcut: Codable, Equatable, Sendable {
@@ -84,7 +95,7 @@ public struct KeyboardShortcut: Codable, Equatable, Sendable {
 
     public var label: String {
         (modifiers.contains(.control) ? "⌃" : "") + (modifiers.contains(.option) ? "⌥" : "")
-        + (modifiers.contains(.shift) ? "⇧" : "") + (modifiers.contains(.command) ? "⌘" : "") + keyName
+            + (modifiers.contains(.shift) ? "⇧" : "") + (modifiers.contains(.command) ? "⌘" : "") + keyName
     }
 
     public var isVoiceCombination: Bool {
@@ -139,7 +150,9 @@ public enum AgentAction: Codable, Equatable, Sendable {
     }
 
     public var isRemovedVoiceBinding: Bool {
-        if case .voiceShortcut(.weType, _) = self { return true }
+        if case .voiceShortcut(.weType, _) = self {
+            return true
+        }
         return false
     }
 
@@ -200,11 +213,16 @@ public struct AgentProfile: Identifiable, Codable, Equatable, Sendable {
     public var target: AppTarget?
     public var modelID: String?
     public var actions: [String: AgentAction]
-    // nil preserves the complete binding table from older personal profiles.
+    /// nil preserves the complete binding table from older personal profiles.
     public var overriddenSlots: Set<String>?
 
-    public init(id: String = UUID().uuidString, name: String, target: AppTarget?, actions: [String: AgentAction] = [:],
-                modelID: String? = nil) {
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        target: AppTarget?,
+        actions: [String: AgentAction] = [:],
+        modelID: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.target = target
@@ -241,7 +259,6 @@ public struct AgentProfile: Identifiable, Codable, Equatable, Sendable {
             "home": .shortcut(newChat), "ok": .shortcut(sendDraft), "back": .shortcut(stop)
         ]
     )
-
 }
 
 public struct Configuration: Codable, Equatable, Sendable {
@@ -263,44 +280,56 @@ public struct Configuration: Codable, Equatable, Sendable {
     public init() {}
 
     public mutating func upgradeLegacy(installedModelIDs: Set<String> = []) {
-        if (9...12).contains(version) {
-            for index in agents.indices where agents[index].modelID == "xiaomi-2-pro"
-                && agents[index].target?.bundleID != AppTarget.finder.bundleID
-                && agents[index].actions["menu"] == .appSwitcher {
-                agents[index].actions.removeValue(forKey: "menu")
-            }
-            if version < 11 {
-                defaultVoiceByModel = defaultVoiceByModel?.filter { !$0.value.isRemovedVoiceBinding }
-                for index in agents.indices {
-                    agents[index].actions = agents[index].actions.filter { !$0.value.isRemovedVoiceBinding }
-                }
-            }
-            if version < 12, let defaults = defaultVoiceByModel {
-                // The legacy editor saved a dictionary even after clearing its last binding.
-                // Missing entries in an existing dictionary previously meant no default action.
-                let disabled = installedModelIDs.subtracting(defaults.keys)
-                if !disabled.isEmpty { disabledDefaultVoiceModelIDs = disabled.sorted() }
-            }
-            version = Self.currentVersion
-            return
-        }
-        if (6...8).contains(version) {
+        switch version {
+        case 1 ... 2:
+            migrateOriginalProfiles()
             migrateModelAssociations()
-            version = Self.currentVersion
-            return
-        }
-        if (3...5).contains(version) {
-            var previousPreset = AgentProfile.chatGPT
-            previousPreset.actions["power"] = .displaySleep
-            if version < 5 { previousPreset.actions.removeValue(forKey: "power-long") }
-            if let index = agents.firstIndex(of: previousPreset) {
-                agents[index] = .chatGPT
-            }
+        case 3 ... 5:
+            migrateChatGPTPreset()
             migrateModelAssociations()
-            version = Self.currentVersion
-            return
+        case 6 ... 8:
+            migrateModelAssociations()
+        case 9 ... 12:
+            migrateMenuAndVoiceBindings(installedModelIDs: installedModelIDs)
+        default: return
         }
-        guard version == 1 || version == 2 else { return }
+        version = Self.currentVersion
+    }
+
+    private mutating func migrateMenuAndVoiceBindings(installedModelIDs: Set<String>) {
+        for index in agents.indices where agents[index].modelID == "xiaomi-2-pro"
+            && agents[index].target?.bundleID != AppTarget.finder.bundleID
+            && agents[index].actions["menu"] == .appSwitcher {
+            agents[index].actions.removeValue(forKey: "menu")
+        }
+        if version < 11 {
+            defaultVoiceByModel = defaultVoiceByModel?.filter { !$0.value.isRemovedVoiceBinding }
+            for index in agents.indices {
+                agents[index].actions = agents[index].actions.filter { !$0.value.isRemovedVoiceBinding }
+            }
+        }
+        if version < 12, let defaults = defaultVoiceByModel {
+            // The legacy editor saved a dictionary even after clearing its last binding.
+            // Missing entries in an existing dictionary previously meant no default action.
+            let disabled = installedModelIDs.subtracting(defaults.keys)
+            if !disabled.isEmpty {
+                disabledDefaultVoiceModelIDs = disabled.sorted()
+            }
+        }
+    }
+
+    private mutating func migrateChatGPTPreset() {
+        var previousPreset = AgentProfile.chatGPT
+        previousPreset.actions["power"] = .displaySleep
+        if version < 5 {
+            previousPreset.actions.removeValue(forKey: "power-long")
+        }
+        if let index = agents.firstIndex(of: previousPreset) {
+            agents[index] = .chatGPT
+        }
+    }
+
+    private mutating func migrateOriginalProfiles() {
         var profile = AgentProfile.chatGPT
         let codexProfiles = agents.filter { $0.target?.bundleID == profile.target?.bundleID }
         let legacy = codexProfiles.first { $0.id == activeAgentID } ?? codexProfiles.first { $0.id == profile.id }
@@ -323,22 +352,25 @@ public struct Configuration: Codable, Equatable, Sendable {
         profile.actions = profile.actions.filter { !$0.key.hasPrefix("key") }
         agents = [profile]
         activeAgentID = profile.id
-        remotes = remotes.filter { $0.device.isSupportedRemote }.map { remote in
+        remotes = remotes.filter(\.device.isSupportedRemote).map { remote in
             var remote = remote
             remote.layout = .xiaomi2Pro
             return remote
         }
-        if selectedDevice?.isSupportedRemote != true { selectedDevice = nil }
-        migrateModelAssociations()
-        version = Self.currentVersion
+        if selectedDevice?.isSupportedRemote != true {
+            selectedDevice = nil
+        }
     }
 
     public func activeProfileID(modelID: String, bundleID: String) -> String? {
-        if let saved = activeProfilesByApp?[modelID]?[bundleID] { return saved }
-        guard let legacyID = activeAgentIDsByModel?[modelID],
-              agents.contains(where: { $0.modelID == modelID && $0.id == legacyID && $0.target?.bundleID == bundleID })
-        else { return nil }
-        return legacyID
+        if let saved = activeProfilesByApp?[modelID]?[bundleID] {
+            return saved
+        }
+        guard let legacyID = activeAgentIDsByModel?[modelID] else { return nil }
+        let matches = agents.contains {
+            $0.modelID == modelID && $0.id == legacyID && $0.target?.bundleID == bundleID
+        }
+        return matches ? legacyID : nil
     }
 
     public mutating func selectProfile(_ id: String, modelID: String, bundleID: String) {
@@ -350,20 +382,29 @@ public struct Configuration: Codable, Equatable, Sendable {
     private mutating func migrateModelAssociations() {
         // The pre-package configuration implicitly belonged to this legacy model.
         let legacyID = "xiaomi-2-pro"
-        for index in agents.indices where agents[index].modelID == nil { agents[index].modelID = legacyID }
+        for index in agents.indices where agents[index].modelID == nil {
+            agents[index].modelID = legacyID
+        }
         if activeAgentIDsByModel?[legacyID] == nil {
             var ids = activeAgentIDsByModel ?? [:]
             ids[legacyID] = activeAgentID
             activeAgentIDsByModel = ids
         }
-        if selectedModelID == nil, selectedDevice?.isSupportedRemote == true { selectedModelID = legacyID }
+        if selectedModelID == nil, selectedDevice?.isSupportedRemote == true {
+            selectedModelID = legacyID
+        }
     }
 
     public var activeAgent: AgentProfile? {
-        if activeAgentID == AgentProfile.defaults.id { return .defaults }
+        if activeAgentID == AgentProfile.defaults.id {
+            return .defaults
+        }
         return agents.first { $0.id == activeAgentID } ?? .defaults
     }
-    public var activeRemote: RemoteMap? { remotes.first { $0.device == selectedDevice } }
+
+    public var activeRemote: RemoteMap? {
+        remotes.first { $0.device == selectedDevice }
+    }
 
     public mutating func selectDevice(_ device: DeviceID, layout: RemoteLayout = .generic) {
         selectedDevice = device
@@ -388,6 +429,7 @@ public struct InputEdges<Endpoint: Hashable> {
         let endpoint: Endpoint
         let cookie: Int
     }
+
     private var held: [Element: Int] = [:]
 
     public init() {}
@@ -398,14 +440,16 @@ public struct InputEdges<Endpoint: Hashable> {
         case replaced(Int)
     }
 
-    // An array or hat may replace its active value without passing through neutral.
+    /// An array or hat may replace its active value without passing through neutral.
     public mutating func changes(endpoint: Endpoint, cookie: Int, value: Int, isActive: Bool) -> [Change] {
         let key = Element(endpoint: endpoint, cookie: cookie)
         if !isActive {
             return held.removeValue(forKey: key).map { [.released($0)] } ?? []
         }
         let previous = held.updateValue(value, forKey: key)
-        if previous == value { return [] }
+        if previous == value {
+            return []
+        }
         return previous.map { [.replaced($0), .pressed(value)] } ?? [.pressed(value)]
     }
 

@@ -1,7 +1,7 @@
 import Foundation
 import RemoteCore
-import Testing
 @testable import RemoteDesk
+import Testing
 
 /// Name semantics observed on the live Youku 4.x client (2026-11): cards expose
 /// "badge type・meta title" link names, ads carry "广告", and episodes are links
@@ -34,7 +34,7 @@ func cardCatalogMatchesObservedYoukuNames() throws {
 }
 
 @Test
-func cardCatalogDedupKeysSurviveCarouselClones() throws {
+func cardCatalogDedupKeysSurviveCarouselClones() {
     let urlA = URL(string: "https://v.youku.com/video?vid=a")
     let urlB = URL(string: "https://v.youku.com/video?vid=b")
     let name = "独播 剧・30集全 嫁金钗"
@@ -62,7 +62,9 @@ func episodePickerParsesObservedYoukuTexts() throws {
 @Test
 func youkuPagesPreferThePlayerAndFallBackToBrowse() throws {
     let mapping = try youkuMapping()
-    func url(_ text: String) throws -> URL { try #require(URL(string: text)) }
+    func url(_ text: String) throws -> URL {
+        try #require(URL(string: text))
+    }
 
     let player = try url("client://iku.youku.com/video?vid=abc")
     let home = try url("client://iku.youku.com/ku/webhome")
@@ -93,12 +95,22 @@ func youkuPagesPreferThePlayerAndFallBackToBrowse() throws {
 
 @Test
 func semanticBrowseControlsSlotsWithoutVideoLinkHost() {
-    let page = BuiltinAppMapping.Page(host: "example.test", path: "/", pathPrefix: nil, playback: nil, matchAnyPath: true,
-                                      fragmentPrefix: nil, windowTitle: nil, titlePrefix: nil,
-                                      actions: ["ok": .videoNavigation(.openTitle)],
-                                      videoLinkHost: nil, videoLinkPathPrefix: nil,
-                                      videoLinkNamePattern: "(剧|影)[・\\s]", videoLinkExcludePattern: nil,
-                                      episodeLinkNamePattern: nil)
+    let page = BuiltinAppMapping.Page(
+        host: "example.test",
+        path: "/",
+        pathPrefix: nil,
+        playback: nil,
+        matchAnyPath: true,
+        fragmentPrefix: nil,
+        windowTitle: nil,
+        titlePrefix: nil,
+        actions: ["ok": .videoNavigation(.openTitle)],
+        videoLinkHost: nil,
+        videoLinkPathPrefix: nil,
+        videoLinkNamePattern: "(剧|影)[・\\s]",
+        videoLinkExcludePattern: nil,
+        episodeLinkNamePattern: nil
+    )
     #expect(page.controls("ok-long"))
     #expect(!page.controls("menu"))
 }

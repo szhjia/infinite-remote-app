@@ -28,8 +28,8 @@ enum RemoteKeyboardCapture: Equatable {
     /// Whether this capture hands remappable keys to the app, beyond the reserved system keys.
     var takesOverKeyboard: Bool {
         switch self {
-        case .full, .exceptF5: return true
-        case .off, .navigation: return false
+        case .full, .exceptF5: true
+        case .off, .navigation: false
         }
     }
 
@@ -54,11 +54,28 @@ protocol RemoteInputSource: AnyObject {
 }
 
 extension RemoteInputSource {
-    var selectedBluetoothIdentifier: UUID? { nil }
-    var keyboardCapture: RemoteKeyboardCapture { get { .off } set {} }
-    var preservesNativeF5: Bool { keyboardCapture == .exceptF5 }
-    var onKeyboardCapture: (Bool) -> Void { get { { _ in } } set {} }
-    func captures(_ input: InputCode, from origin: RemoteInputOrigin?) -> Bool { false }
+    var selectedBluetoothIdentifier: UUID? {
+        nil
+    }
+
+    /// Sources that only observe input ignore keyboard capture requests.
+    var keyboardCapture: RemoteKeyboardCapture {
+        get { .off }
+        set { _ = newValue }
+    }
+
+    var preservesNativeF5: Bool {
+        keyboardCapture == .exceptF5
+    }
+
+    var onKeyboardCapture: (Bool) -> Void {
+        get { { _ in } }
+        set { _ = newValue }
+    }
+
+    func captures(_: InputCode, from _: RemoteInputOrigin?) -> Bool {
+        false
+    }
 }
 
 struct RemoteInputOrigin: Hashable {
@@ -82,9 +99,12 @@ final class HIDMonitor: RemoteInputSource {
     var onKeyboardCapture: (Bool) -> Void = { _ in }
     var keyboardCapture: RemoteKeyboardCapture = .off {
         didSet {
-            if oldValue != keyboardCapture { updateListening() }
+            if oldValue != keyboardCapture {
+                updateListening()
+            }
         }
     }
+
     var selectedDevice: DeviceID? {
         didSet {
             guard oldValue != selectedDevice else { return }
@@ -93,12 +113,22 @@ final class HIDMonitor: RemoteInputSource {
             updateListening()
         }
     }
-    private let transports = [kIOHIDTransportBluetoothValue, kIOHIDTransportBluetoothLowEnergyValue, "Bluetooth Low Energy"]
+
+    private let transports = [
+        kIOHIDTransportBluetoothValue,
+        kIOHIDTransportBluetoothLowEnergyValue,
+        "Bluetooth Low Energy"
+    ]
     private var manager: IOHIDManager?
     private var hasPermission = false
     private var state: InputMonitorState = .permission {
-        didSet { if state != oldValue { onMonitorState(state) } }
+        didSet {
+            if state != oldValue {
+                onMonitorState(state)
+            }
+        }
     }
+
     private struct Endpoint {
         let identity: DeviceID
         let device: IOHIDDevice
@@ -124,8 +154,10 @@ final class HIDMonitor: RemoteInputSource {
         guard let selectedDevice, !ambiguousDevices.contains(selectedDevice) else { return nil }
         let identifiers = Set(endpoints.values.compactMap { endpoint -> UUID? in
             guard endpoint.identity == selectedDevice,
-                  let value = IOHIDDeviceGetProperty(endpoint.device, kIOHIDPhysicalDeviceUniqueIDKey as CFString) as? String
-            else { return nil }
+                  let value = IOHIDDeviceGetProperty(
+                      endpoint.device,
+                      kIOHIDPhysicalDeviceUniqueIDKey as CFString
+                  ) as? String else { return nil }
             return UUID(uuidString: value)
         })
         return identifiers.count == 1 ? identifiers.first : nil
@@ -133,18 +165,24 @@ final class HIDMonitor: RemoteInputSource {
 
     func refresh() -> InputMonitorState {
         hasPermission = CGPreflightListenEventAccess()
-        if manager == nil { startDiscovery() }
+        if manager == nil {
+            startDiscovery()
+        }
         updateListening()
         return state
     }
 
     func captures(_ input: InputCode, from origin: RemoteInputOrigin?) -> Bool {
         guard let origin else { return false }
-        if exclusiveEndpoints.contains(origin.endpoint) { return true }
+        if exclusiveEndpoints.contains(origin.endpoint) {
+            return true
+        }
         guard mappedKeyboard == origin.endpoint,
               appliedCapture.maps(input),
               let location = endpoints[origin.endpoint]?.location else { return false }
-        if keyMap.isActive(at: UInt32(truncatingIfNeeded: location)) { return true }
+        if keyMap.isActive(at: UInt32(truncatingIfNeeded: location)) {
+            return true
+        }
         mappedKeyboard = nil
         onKeyboardCapture(false)
         return false
@@ -173,14 +211,18 @@ final class HIDMonitor: RemoteInputSource {
         self.manager = manager
         IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         if let devices = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> {
-            for device in devices { attach(device, publish: false) }
+            for device in devices {
+                attach(device, publish: false)
+            }
         }
         publishDevices()
     }
 
     private func updateListening() {
         // Changing capture while a key is held can drop its native key-up.
-        if heldKeyboardKeys.isEmpty || keyboardCapture == .off { appliedCapture = keyboardCapture }
+        if heldKeyboardKeys.isEmpty || keyboardCapture == .off {
+            appliedCapture = keyboardCapture
+        }
         let ambiguous = selectedDevice.map(ambiguousDevices.contains) ?? false
         let selected = hasPermission && !ambiguous ? endpoints.filter { $0.value.identity == selectedDevice } : [:]
         // Only try seizure for the keyboard services of the known 2 Pro, never for
@@ -210,31 +252,17 @@ final class HIDMonitor: RemoteInputSource {
 
         var firstFailure: IOReturn?
         for (id, entry) in selected where opened[id] == nil {
-            let device = entry.device
-            var result = kIOReturnError
-            if seizable.contains(id), attemptedExclusive.insert(id).inserted {
-                result = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
-                if result == kIOReturnSuccess { exclusiveEndpoints.insert(id) }
+            let result = openEndpoint(id, device: entry.device, seize: seizable.contains(id))
+            if result != kIOReturnSuccess, firstFailure == nil {
+                firstFailure = result
             }
-            if result != kIOReturnSuccess {
-                result = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
-            }
-            guard result == kIOReturnSuccess else {
-                if firstFailure == nil { firstFailure = result }
-                continue
-            }
-            opened[id] = device
-            IOHIDDeviceRegisterInputValueCallback(device, { context, result, _, value in
-                guard result == kIOReturnSuccess, let context else { return }
-                let owner = Unmanaged<HIDMonitor>.fromOpaque(context).takeUnretainedValue()
-                MainActor.assumeIsolated { owner.handle(value) }
-            }, Unmanaged.passUnretained(self).toOpaque())
-            IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         }
-        if !exclusiveEndpoints.isEmpty && !keyboard.isSubset(of: exclusiveEndpoints) {
+        if !exclusiveEndpoints.isEmpty, !keyboard.isSubset(of: exclusiveEndpoints) {
             // A partial grab can still deliver the same physical press through a
             // second service. Restore pass-through on the whole keyboard group.
-            for id in Array(exclusiveEndpoints) { closeEndpoint(id) }
+            for id in Array(exclusiveEndpoints) {
+                closeEndpoint(id)
+            }
             attemptedExclusive.formUnion(keyboard)
             updateListening()
             return
@@ -248,6 +276,28 @@ final class HIDMonitor: RemoteInputSource {
         } else {
             state = .idle
         }
+    }
+
+    private func openEndpoint(_ id: UInt64, device: IOHIDDevice, seize: Bool) -> IOReturn {
+        var result = kIOReturnError
+        if seize, attemptedExclusive.insert(id).inserted {
+            result = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+            if result == kIOReturnSuccess {
+                exclusiveEndpoints.insert(id)
+            }
+        }
+        if result != kIOReturnSuccess {
+            result = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        }
+        guard result == kIOReturnSuccess else { return result }
+        opened[id] = device
+        IOHIDDeviceRegisterInputValueCallback(device, { context, result, _, value in
+            guard result == kIOReturnSuccess, let context else { return }
+            let owner = Unmanaged<HIDMonitor>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { owner.handle(value) }
+        }, Unmanaged.passUnretained(self).toOpaque())
+        IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+        return result
     }
 
     private func updateKeyboardMap(requested: Set<UInt64>) {
@@ -272,13 +322,17 @@ final class HIDMonitor: RemoteInputSource {
         edges.remove(endpoint: id)
         heldKeyboardKeys = heldKeyboardKeys.filter { $0.endpoint != id }
         applyPendingCaptureAfterRelease()
-        if let selectedDevice { onEvent(selectedDevice, .endpointClosed(id)) }
+        if let selectedDevice {
+            onEvent(selectedDevice, .endpointClosed(id))
+        }
     }
 
     private func endpoint(_ device: IOHIDDevice) -> UInt64 {
         var id: UInt64 = 0
         let service = IOHIDDeviceGetService(device)
-        if service != 0, IORegistryEntryGetRegistryEntryID(service, &id) == kIOReturnSuccess { return id }
+        if service != 0, IORegistryEntryGetRegistryEntryID(service, &id) == kIOReturnSuccess {
+            return id
+        }
         return UInt64(CFHash(device))
     }
 
@@ -289,12 +343,18 @@ final class HIDMonitor: RemoteInputSource {
         let vendor = IOHIDDeviceGetProperty(device, kIOHIDVendorIDKey as CFString) as? Int ?? 0
         let product = IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? Int ?? 0
         let serial = IOHIDDeviceGetProperty(device, kIOHIDSerialNumberKey as CFString) as? String
-        let identity = DeviceID(vendor: vendor, product: product, name: name ?? L10n.tr("未命名蓝牙设备"),
-                                serial: serial?.isEmpty == false ? serial : nil)
+        let identity = DeviceID(
+            vendor: vendor,
+            product: product,
+            name: name ?? L10n.tr("未命名蓝牙设备"),
+            serial: serial?.isEmpty == false ? serial : nil
+        )
         let location = IOHIDDeviceGetProperty(device, kIOHIDLocationIDKey as CFString) as? Int
-        let previous = endpoints.updateValue(.init(identity: identity, device: device, location: location),
-                                             forKey: endpoint(device))
-        if publish && previous?.identity != identity {
+        let previous = endpoints.updateValue(
+            .init(identity: identity, device: device, location: location),
+            forKey: endpoint(device)
+        )
+        if publish, previous?.identity != identity {
             publishDevices()
             updateListening()
         }
@@ -323,8 +383,10 @@ final class HIDMonitor: RemoteInputSource {
         }
         onDevices(devices)
     }
+}
 
-    private func handle(_ value: IOHIDValue) {
+private extension HIDMonitor {
+    func handle(_ value: IOHIDValue) {
         guard state == .listening else { return }
         let element = IOHIDValueGetElement(value)
         let device = IOHIDElementGetDevice(element)
@@ -335,36 +397,32 @@ final class HIDMonitor: RemoteInputSource {
         let page = Int(IOHIDElementGetUsagePage(element))
         let usage = Int(IOHIDElementGetUsage(element))
         let raw = IOHIDValueGetIntegerValue(value)
-        let lower = IOHIDElementGetLogicalMin(element)
-        let upper = IOHIDElementGetLogicalMax(element)
-
-        let isActive: Bool
-        if page == 1 && usage == 0x39 { // D-pad hat: null values lie outside its logical range.
-            isActive = (lower...max(lower, upper)).contains(raw)
-        } else if page == 7 || page == 9 || page == 12 || (page == 1 && (0x80...0x93).contains(usage)) {
-            guard usage != 0 else { return }
-            isActive = raw != 0
-        } else if page >= 0xFF00 && (lower == 0 && upper == 1) {
-            isActive = raw == 1
-        } else {
-            return // Exclude pointer axes, sensors and vendor data streams.
-        }
+        guard let isActive = activeState(of: element, page: page, usage: usage, value: raw) else { return }
 
         let origin = RemoteInputOrigin(endpoint: id, cookie: Int(IOHIDElementGetCookie(element)))
         let changes = edges.changes(endpoint: id, cookie: origin.cookie, value: raw, isActive: isActive)
         guard !changes.isEmpty else { return }
         var top = element
-        while let parent = IOHIDElementGetParent(top) { top = parent }
+        while let parent = IOHIDElementGetParent(top) {
+            top = parent
+        }
         func code(_ value: Int) -> InputCode {
-            InputCode(collectionPage: Int(IOHIDElementGetUsagePage(top)),
-                      collectionUsage: Int(IOHIDElementGetUsage(top)),
-                      page: page, usage: usage, report: Int(IOHIDElementGetReportID(element)), value: value)
+            InputCode(
+                collectionPage: Int(IOHIDElementGetUsagePage(top)),
+                collectionUsage: Int(IOHIDElementGetUsage(top)),
+                page: page,
+                usage: usage,
+                report: Int(IOHIDElementGetReportID(element)),
+                value: value
+            )
         }
         for change in changes {
             switch change {
             case let .pressed(value):
                 let input = code(value)
-                if input.keyboardUsage != nil { heldKeyboardKeys.insert(origin) }
+                if input.keyboardUsage != nil {
+                    heldKeyboardKeys.insert(origin)
+                }
                 onEvent(identity, .pressed(input, origin: origin))
             case let .released(value):
                 heldKeyboardKeys.remove(origin)
@@ -377,7 +435,22 @@ final class HIDMonitor: RemoteInputSource {
         applyPendingCaptureAfterRelease()
     }
 
-    private func applyPendingCaptureAfterRelease() {
+    func activeState(of element: IOHIDElement, page: Int, usage: Int, value: Int) -> Bool? {
+        let lower = IOHIDElementGetLogicalMin(element)
+        let upper = IOHIDElementGetLogicalMax(element)
+        if page == 1, usage == 0x39 { // D-pad hat: null values lie outside its logical range.
+            return (lower ... max(lower, upper)).contains(value)
+        }
+        if page == 7 || page == 9 || page == 12 || (page == 1 && (0x80 ... 0x93).contains(usage)) {
+            return usage == 0 ? nil : value != 0
+        }
+        if page >= 0xFF00, lower == 0, upper == 1 {
+            return value == 1
+        }
+        return nil // Exclude pointer axes, sensors and vendor data streams.
+    }
+
+    func applyPendingCaptureAfterRelease() {
         if heldKeyboardKeys.isEmpty, keyboardCapture != appliedCapture {
             Task { [weak self] in
                 guard let self, heldKeyboardKeys.isEmpty, keyboardCapture != appliedCapture else { return }

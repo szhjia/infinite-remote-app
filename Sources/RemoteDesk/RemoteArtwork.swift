@@ -5,10 +5,10 @@ struct RemoteArtwork: View {
     let highlight: (String) -> Color
     let help: (RemoteKey) -> String
     let activate: (String) -> Void
-    var selectedKey: String? = nil
-    var selectedCapability: String? = nil
-    var inspectCapability: ((String) -> Void)? = nil
-    var onKeyPressChanged: ((String, Bool) -> Void)? = nil
+    var selectedKey: String?
+    var selectedCapability: String?
+    var inspectCapability: ((String) -> Void)?
+    var onKeyPressChanged: ((String, Bool) -> Void)?
 
     var body: some View {
         GeometryReader { geometry in
@@ -20,20 +20,34 @@ struct RemoteArtwork: View {
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
                 ForEach(definition.layout.keys) { key in
-                    region(key.shape, in: projection, name: key.name, hint: help(key),
-                           fill: highlight(key.id), selected: selectedKey == key.id,
-                           onPressChanged: onKeyPressChanged.map { report in { report(key.id, $0) } }) {
+                    ArtworkButton(
+                        hotspot: key.shape,
+                        title: key.name,
+                        hint: help(key),
+                        fill: highlight(key.id),
+                        selected: selectedKey == key.id,
+                        onPressChanged: onKeyPressChanged.map { report in { report(key.id, $0) } }
+                    ) {
                         activate(key.id)
                     }
+                    .positioned(in: projection)
                 }
                 if let inspectCapability {
                     ForEach(definition.layout.anchors, id: \.capability) { anchor in
-                        if let capability = definition.manifest.capabilities.first(where: { $0.id == anchor.capability }) {
+                        if let capability = definition.manifest.capabilities
+                            .first(where: { $0.id == anchor.capability }) {
                             let selected = selectedCapability == capability.id
-                            region(anchor.shape, in: projection, name: capability.name, hint: L10n.tr("查看硬件说明"),
-                                   fill: selected ? .accentColor.opacity(0.45) : .clear, selected: selected) {
+                            ArtworkButton(
+                                hotspot: anchor.shape,
+                                title: capability.name,
+                                hint: L10n.tr("查看硬件说明"),
+                                fill: selected ? .accentColor.opacity(0.45) : .clear,
+                                selected: selected,
+                                onPressChanged: nil
+                            ) {
                                 inspectCapability(capability.id)
                             }
+                            .positioned(in: projection)
                         }
                     }
                 }
@@ -42,16 +56,6 @@ struct RemoteArtwork: View {
             .clipped()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private func region(_ hotspot: Hotspot, in projection: ArtworkProjection, name: String, hint: String,
-                        fill: Color, selected: Bool, onPressChanged: ((Bool) -> Void)? = nil,
-                        action: @escaping () -> Void) -> some View {
-        let frame = projection.frame(for: hotspot)
-        return ArtworkButton(hotspot: hotspot, title: name, hint: hint, fill: fill,
-                             selected: selected, onPressChanged: onPressChanged, action: action)
-            .frame(width: frame.width, height: frame.height)
-            .position(x: frame.midX, y: frame.midY)
     }
 }
 
@@ -63,14 +67,21 @@ struct ArtworkProjection {
         let crop = layout.visible.rect
         let scale = min(available.width / crop.width, available.height / crop.height)
         size = CGSize(width: crop.width * scale, height: crop.height * scale)
-        image = CGRect(x: -crop.minX * scale, y: -crop.minY * scale,
-                       width: CGFloat(layout.width) * scale, height: CGFloat(layout.height) * scale)
+        image = CGRect(
+            x: -crop.minX * scale,
+            y: -crop.minY * scale,
+            width: CGFloat(layout.width) * scale,
+            height: CGFloat(layout.height) * scale
+        )
     }
 
     func frame(for hotspot: Hotspot) -> CGRect {
-        CGRect(x: image.minX + image.width * (hotspot.x - hotspot.width / 2),
-               y: image.minY + image.height * (hotspot.y - hotspot.height / 2),
-               width: image.width * hotspot.width, height: image.height * hotspot.height)
+        CGRect(
+            x: image.minX + image.width * (hotspot.centerX - hotspot.width / 2),
+            y: image.minY + image.height * (hotspot.centerY - hotspot.height / 2),
+            width: image.width * hotspot.width,
+            height: image.height * hotspot.height
+        )
     }
 
     func center(for hotspot: Hotspot) -> CGPoint {
@@ -80,8 +91,10 @@ struct ArtworkProjection {
         }
         let radians = angle * .pi / 180
         let radius = (1 + inner) / 2
-        return CGPoint(x: bounds.midX + cos(radians) * bounds.width / 2 * radius,
-                       y: bounds.midY + sin(radians) * bounds.height / 2 * radius)
+        return CGPoint(
+            x: bounds.midX + cos(radians) * bounds.width / 2 * radius,
+            y: bounds.midY + sin(radians) * bounds.height / 2 * radius
+        )
     }
 }
 
@@ -105,8 +118,14 @@ struct HotspotOutline: Shape {
                 path.addLine(to: .zero)
             }
             path.closeSubpath()
-            return path.applying(CGAffineTransform(a: rect.width / 2, b: 0, c: 0, d: rect.height / 2,
-                                                   tx: rect.midX, ty: rect.midY))
+            return path.applying(CGAffineTransform(
+                a: rect.width / 2,
+                b: 0,
+                c: 0,
+                d: rect.height / 2,
+                tx: rect.midX,
+                ty: rect.midY
+            ))
         }
     }
 }
@@ -120,6 +139,12 @@ private struct ArtworkButton: View {
     let onPressChanged: ((Bool) -> Void)?
     let action: () -> Void
     @FocusState private var focused: Bool
+
+    func positioned(in projection: ArtworkProjection) -> some View {
+        let bounds = projection.frame(for: hotspot)
+        return frame(width: bounds.width, height: bounds.height)
+            .position(x: bounds.midX, y: bounds.midY)
+    }
 
     var body: some View {
         Group {

@@ -25,7 +25,9 @@ struct DeviceGuideLayout {
         let label: CGRect
         // Anchor, artwork exit, label shoulder, and label edge.
         let leader: [CGPoint]
-        var id: DeviceGuideTarget { annotation.id }
+        var id: DeviceGuideTarget {
+            annotation.id
+        }
     }
 
     let size: CGSize
@@ -34,8 +36,13 @@ struct DeviceGuideLayout {
 
     init(definition: RemoteDefinition, viewport: CGSize) {
         let margin = Self.inset + Self.labelWidth + Self.artworkClearance
-        let projection = ArtworkProjection(layout: definition.layout,
-            available: CGSize(width: max(1, viewport.width - 2 * margin), height: max(1, viewport.height - 2 * Self.inset)))
+        let projection = ArtworkProjection(
+            layout: definition.layout,
+            available: CGSize(
+                width: max(1, viewport.width - 2 * margin),
+                height: max(1, viewport.height - 2 * Self.inset)
+            )
+        )
         let offset = CGPoint(x: (viewport.width - projection.size.width) / 2, y: 0)
         let annotations = Self.annotations(definition: definition, projection: projection, offset: offset)
         let trailing = annotations.filter(\.trailing)
@@ -44,8 +51,12 @@ struct DeviceGuideLayout {
         let rows = Self.labelHeight + CGFloat(max(0, count - 1)) * Self.rowPitch + Self.inset * 2
         let canvas = CGSize(width: viewport.width, height: max(viewport.height, rows))
         size = canvas
-        artwork = CGRect(x: offset.x, y: (canvas.height - projection.size.height) / 2,
-                         width: projection.size.width, height: projection.size.height)
+        artwork = CGRect(
+            x: offset.x,
+            y: (canvas.height - projection.size.height) / 2,
+            width: projection.size.width,
+            height: projection.size.height
+        )
         let deltaY = artwork.minY
         let points = annotations.map { CGPoint(x: $0.anchor.x, y: $0.anchor.y + deltaY) }
         let leftExit = artwork.minX - 5
@@ -56,21 +67,38 @@ struct DeviceGuideLayout {
         let departure = Self.departureAngle(points: points, distances: distances, height: canvas.height)
 
         callouts = [false, true].flatMap { isTrailing in
-            Self.placeLane(annotations: isTrailing ? trailing : leading, deltaY: deltaY,
-                           exitX: isTrailing ? rightExit : leftExit, slope: departure.slope,
-                           branchSpread: min(1.5, departure.clearance / 3), size: canvas)
+            Self.placeLane(
+                annotations: isTrailing ? trailing : leading,
+                deltaY: deltaY,
+                exitX: isTrailing ? rightExit : leftExit,
+                angle: departure,
+                size: canvas
+            )
         }
     }
 
-    static func annotations(definition: RemoteDefinition, projection: ArtworkProjection,
-                            offset: CGPoint) -> [DeviceArtworkAnnotation] {
+    static func annotations(
+        definition: RemoteDefinition,
+        projection: ArtworkProjection,
+        offset: CGPoint
+    ) -> [DeviceArtworkAnnotation] {
         let midX = offset.x + projection.size.width / 2
-        func annotation(id: DeviceGuideTarget, name: String, symbol: String, shape: Hotspot,
-                        side: RemoteDefinition.AnnotationSide?) -> DeviceArtworkAnnotation {
+        func annotation(
+            id: DeviceGuideTarget,
+            name: String,
+            symbol: String,
+            shape: Hotspot,
+            side: RemoteDefinition.AnnotationSide?
+        ) -> DeviceArtworkAnnotation {
             let point = projection.center(for: shape)
             let anchor = CGPoint(x: point.x + offset.x, y: point.y + offset.y)
-            return DeviceArtworkAnnotation(id: id, name: name, symbol: symbol, anchor: anchor,
-                trailing: side.map { $0 == .trailing } ?? (anchor.x > midX))
+            return DeviceArtworkAnnotation(
+                id: id,
+                name: name,
+                symbol: symbol,
+                anchor: anchor,
+                trailing: side.map { $0 == .trailing } ?? (anchor.x > midX)
+            )
         }
 
         let keys = definition.layout.keys.map {
@@ -79,17 +107,27 @@ struct DeviceGuideLayout {
         let capabilities = Dictionary(uniqueKeysWithValues: definition.manifest.capabilities.map { ($0.id, $0) })
         return keys + definition.layout.anchors.compactMap { marker in
             guard let capability = capabilities[marker.capability] else { return nil }
-            return annotation(id: .capability(capability.id), name: capability.name, symbol: capability.symbol,
-                              shape: marker.shape, side: marker.annotationSide)
+            return annotation(
+                id: .capability(capability.id),
+                name: capability.name,
+                symbol: capability.symbol,
+                shape: marker.shape,
+                side: marker.annotationSide
+            )
         }
     }
 
-    // Parallel departures cannot cross inside the artwork. Pick an angle that also
-    // separates near-collinear departures, such as Confirm and Right on a D-pad.
-    private static func departureAngle(points: [CGPoint], distances: [CGFloat],
-                                       height: CGFloat) -> (slope: CGFloat, clearance: CGFloat) {
+    /// Parallel departures cannot cross inside the artwork. Pick an angle that also
+    /// separates near-collinear departures, such as Confirm and Right on a D-pad.
+    private static func departureAngle(
+        points: [CGPoint],
+        distances: [CGFloat],
+        height: CGFloat
+    ) -> (slope: CGFloat, clearance: CGFloat) {
         let uniquePoints = points.reduce(into: [CGPoint]()) { unique, point in
-            if !unique.contains(point) { unique.append(point) }
+            if !unique.contains(point) {
+                unique.append(point)
+            }
         }
         var low: CGFloat = -0.36
         var high: CGFloat = 0.36
@@ -109,31 +147,50 @@ struct DeviceGuideLayout {
         let slopes: [CGFloat] = magnitudes.flatMap { [-$0, $0] } + [0]
         for slope in slopes where slope >= low && slope <= high {
             let gap = clearance(at: slope)
-            if gap >= 3 { return (slope, gap) }
-            if gap > best.clearance { best = (slope, gap) }
+            if gap >= 3 {
+                return (slope, gap)
+            }
+            if gap > best.clearance {
+                best = (slope, gap)
+            }
         }
-        if best.clearance > 0.00001 { return best }
+        if best.clearance > 0.00001 {
+            return best
+        }
 
         // If the preferred angles all align a pair, find an angle between
         // their alignment slopes. Finite distinct points exclude only finite angles.
-        var limits = [low, high]
-        for (index, point) in uniquePoints.enumerated() {
-            for other in uniquePoints.dropFirst(index + 1) where other.x != point.x {
-                let slope = (other.y - point.y) / (other.x - point.x)
-                if slope > low && slope < high { limits.append(slope) }
-            }
-        }
-        limits.sort()
-        if let gap = zip(limits, limits.dropFirst()).max(by: { $0.1 - $0.0 < $1.1 - $1.0 }) {
-            let slope = (gap.0 + gap.1) / 2
+        if let slope = midpointBetweenAlignments(of: uniquePoints, low: low, high: high) {
             let spacing = clearance(at: slope)
-            if spacing > best.clearance { return (slope, spacing) }
+            if spacing > best.clearance {
+                return (slope, spacing)
+            }
         }
         return (best.slope, max(0, best.clearance))
     }
 
-    private static func placeLane(annotations: [DeviceArtworkAnnotation], deltaY: CGFloat,
-                                  exitX: CGFloat, slope: CGFloat, branchSpread: CGFloat, size: CGSize) -> [Callout] {
+    private static func midpointBetweenAlignments(of points: [CGPoint], low: CGFloat, high: CGFloat) -> CGFloat? {
+        var limits = [low, high]
+        for (index, point) in points.enumerated() {
+            for other in points.dropFirst(index + 1) where other.x != point.x {
+                let slope = (other.y - point.y) / (other.x - point.x)
+                if slope > low, slope < high {
+                    limits.append(slope)
+                }
+            }
+        }
+        limits.sort()
+        let widest = zip(limits, limits.dropFirst()).max { $0.1 - $0.0 < $1.1 - $1.0 }
+        return widest.map { ($0.0 + $0.1) / 2 }
+    }
+
+    private static func placeLane(
+        annotations: [DeviceArtworkAnnotation],
+        deltaY: CGFloat,
+        exitX: CGFloat,
+        angle: (slope: CGFloat, clearance: CGFloat),
+        size: CGSize
+    ) -> [Callout] {
         guard let first = annotations.first else { return [] }
         let trailing = first.trailing
         let labelX = trailing ? size.width - inset - labelWidth : inset
@@ -141,22 +198,25 @@ struct DeviceGuideLayout {
         let shoulderX = edgeX + (trailing ? -9 : 9)
         let departures = annotations.enumerated().map { index, item in
             let anchor = CGPoint(x: item.anchor.x, y: item.anchor.y + deltaY)
-            let y = anchor.y + (exitX - anchor.x) * slope
-            return (index: index, item: item, anchor: anchor, exitY: y)
+            let exitY = anchor.y + (exitX - anchor.x) * angle.slope
+            return (index: index, item: item, anchor: anchor, exitY: exitY)
         }.sorted { ($0.exitY, $0.index) < ($1.exitY, $1.index) }
 
         // Coincident physical anchors may share a dot, but their lines should fan out.
+        let branchSpread = min(1.5, angle.clearance / 3)
         var exitYs = departures.map(\.exitY)
         var start = 0
         while start < exitYs.count {
-            let y = exitYs[start]
+            let sharedExit = exitYs[start]
             var end = start + 1
-            while end < exitYs.count && exitYs[end] == y { end += 1 }
+            while end < exitYs.count, exitYs[end] == sharedExit {
+                end += 1
+            }
             if end - start > 1 {
-                let above = start > 0 ? y - exitYs[start - 1] : y
-                let below = end < exitYs.count ? exitYs[end] - y : size.height - y
+                let above = start > 0 ? sharedExit - exitYs[start - 1] : sharedExit
+                let below = end < exitYs.count ? exitYs[end] - sharedExit : size.height - sharedExit
                 let spread = min(branchSpread, above / 3, below / 3)
-                for index in start..<end {
+                for index in start ..< end {
                     exitYs[index] += spread * (2 * CGFloat(index - start) / CGFloat(end - start - 1) - 1)
                 }
             }
@@ -170,17 +230,29 @@ struct DeviceGuideLayout {
             let departure = departures[index]
             let center = centers[index]
             let item = departure.item
-            let annotation = DeviceArtworkAnnotation(id: item.id, name: item.name, symbol: item.symbol,
-                                                     anchor: departure.anchor, trailing: trailing)
-            return Callout(annotation: annotation,
-                label: CGRect(x: labelX, y: center - labelHeight / 2, width: labelWidth, height: labelHeight),
+            let annotation = DeviceArtworkAnnotation(
+                id: item.id,
+                name: item.name,
+                symbol: item.symbol,
+                anchor: departure.anchor,
+                trailing: trailing
+            )
+            return Callout(
+                annotation: annotation,
+                label: CGRect(
+                    x: labelX,
+                    y: center - labelHeight / 2,
+                    width: labelWidth,
+                    height: labelHeight
+                ),
                 leader: [departure.anchor, CGPoint(x: exitX, y: exitYs[index]),
-                         CGPoint(x: shoulderX, y: center), CGPoint(x: edgeX, y: center)])
+                         CGPoint(x: shoulderX, y: center), CGPoint(x: edgeX, y: center)]
+            )
         }
     }
 
-    // Merge crowded neighbors into evenly spaced groups, then clamp each group
-    // as a unit. This distributes movement above and below a cluster of anchors.
+    /// Merge crowded neighbors into evenly spaced groups, then clamp each group
+    /// as a unit. This distributes movement above and below a cluster of anchors.
     private static func spacedCenters(near targets: [CGFloat], height: CGFloat) -> [CGFloat] {
         var groups: [(sum: CGFloat, count: Int)] = []
         for (index, target) in targets.enumerated() {

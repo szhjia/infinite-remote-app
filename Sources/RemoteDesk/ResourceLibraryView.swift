@@ -1,7 +1,7 @@
 import AppKit
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
-import ImageIO
 
 struct ResourceLibraryView: View {
     let model: RemoteModel
@@ -22,8 +22,12 @@ struct ResourceLibraryView: View {
     private var entries: [(RemoteSubscription, RemoteListing)] {
         library.sources.filter { selectedSource.isEmpty || $0.id == selectedSource }.flatMap { source in
             (source.catalog?.models ?? []).filter { listing in
-                query.isEmpty || [listing.name.resolve(), listing.brand?.name.resolve() ?? "", listing.summary.resolve()]
-                    .contains { $0.localizedStandardContains(query) }
+                query.isEmpty || [
+                    listing.name.resolve(),
+                    listing.brand?.name.resolve() ?? "",
+                    listing.summary.resolve()
+                ]
+                .contains { $0.localizedStandardContains(query) }
             }.map { (source, $0) }
         }
     }
@@ -38,12 +42,16 @@ struct ResourceLibraryView: View {
             }
         }
         .onChange(of: library.sources.map(\.id)) { _, sourceIDs in
-            if sourceIDs.count < 2 || !sourceIDs.contains(selectedSource) { selectedSource = "" }
+            if sourceIDs.count < 2 || !sourceIDs.contains(selectedSource) {
+                selectedSource = ""
+            }
         }
         .task {
             guard !didLoad else { return }
             didLoad = true
-            for id in library.sources.filter({ $0.catalog == nil }).map(\.id) { await library.refresh(id) }
+            for id in library.sources.filter({ $0.catalog == nil }).map(\.id) {
+                await library.refresh(id)
+            }
         }
     }
 
@@ -70,20 +78,30 @@ struct ResourceLibraryView: View {
                 .padding(10)
                 .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             }
-            if importing { ProgressView(L10n.tr("正在导入资源包…")).controlSize(.small) }
-            if let error = importError { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-            if let error = library.storageError { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-            if let error = model.storageError { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+            if importing {
+                ProgressView(L10n.tr("正在导入资源包…")).controlSize(.small)
+            }
+            if let error = importError {
+                Text(error).foregroundStyle(.red).textSelection(.enabled)
+            }
+            if let error = library.storageError {
+                Text(error).foregroundStyle(.red).textSelection(.enabled)
+            }
+            if let error = model.storageError {
+                Text(error).foregroundStyle(.red).textSelection(.enabled)
+            }
             ForEach(model.resourceLoadIssues, id: \.self) { issue in
                 Text(issue).font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
             sourceIssues
             ScrollView {
-                if results.isEmpty && library.refreshing.isEmpty {
+                if results.isEmpty, library.refreshing.isEmpty {
                     emptyResults.frame(maxWidth: .infinity).padding(40)
                 }
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(ResourceCard.width), spacing: gutter),
-                                         count: columns), alignment: .leading, spacing: 16) {
+                LazyVGrid(columns: Array(
+                    repeating: GridItem(.fixed(ResourceCard.width), spacing: gutter),
+                    count: columns
+                ), alignment: .leading, spacing: 16) {
                     ForEach(results.map { LibraryEntry(source: $0.0, listing: $0.1) }) { entry in
                         resourceCard(entry.listing, source: entry.source)
                     }
@@ -152,8 +170,10 @@ struct ResourceLibraryView: View {
         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
         .overlay {
             RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(searchFocused ? Color.accentColor : Color(nsColor: .separatorColor),
-                              lineWidth: searchFocused ? 2 : 1)
+                .strokeBorder(
+                    searchFocused ? Color.accentColor : Color(nsColor: .separatorColor),
+                    lineWidth: searchFocused ? 2 : 1
+                )
                 .allowsHitTesting(false)
         }
     }
@@ -207,7 +227,8 @@ struct ResourceLibraryView: View {
         let installed = model.installedModels.first { $0.id == listing.id }
         let key = source.id + ":" + listing.id
         let own = installed == nil || model.installedOwner(of: listing.id) == source.id
-        let update = installed.map { listing.release.compare($0.manifest.release, options: .numeric) == .orderedDescending } ?? false
+        let update = installed
+            .map { listing.release.compare($0.manifest.release, options: .numeric) == .orderedDescending } ?? false
         let localArtwork = own ? installed?.artwork : nil
         let localLogo = own && installed?.manifest.brand?.id == listing.brand?.id ? installed?.logo : nil
         return ResourceCard(
@@ -227,7 +248,10 @@ struct ResourceLibraryView: View {
     }
 
     private func importPackage() {
-        guard !model.hasConfigurationChanges else { importError = L10n.tr("请先保存或放弃当前配置更改。"); return }
+        guard !model.hasConfigurationChanges else {
+            importError = L10n.tr("请先保存或放弃当前配置更改。")
+            return
+        }
         let panel = NSOpenPanel()
         panel.title = L10n.tr("导入遥控器资源包")
         panel.message = L10n.tr("选择 ZIP 资源包或已解压的型号文件夹。")
@@ -238,8 +262,12 @@ struct ResourceLibraryView: View {
         importing = true
         Task {
             defer { importing = false }
-            do { try await model.installResourcePackage(from: url); importError = nil }
-            catch { importError = error.localizedDescription }
+            do {
+                try await model.installResourcePackage(from: url)
+                importError = nil
+            } catch {
+                importError = error.localizedDescription
+            }
         }
     }
 }
@@ -310,8 +338,12 @@ private struct ResourceCard: View {
                     .lineLimit(1)
                     .help(listing.name.resolve())
                 if let brand = listing.brand {
-                    CatalogBrandMark(url: brandLogoURL, fallback: localLogo, name: brand.name.resolve(),
-                                     height: Self.titleLineHeight)
+                    CatalogBrandMark(
+                        url: brandLogoURL,
+                        fallback: localLogo,
+                        name: brand.name.resolve(),
+                        height: Self.titleLineHeight
+                    )
                 }
             }
             Spacer(minLength: 0)
@@ -354,7 +386,7 @@ private struct ResourceCard: View {
                 }
             }
             Spacer(minLength: 4)
-            if ownsInstallation && (!isInstalled || hasUpdate) {
+            if ownsInstallation, !isInstalled || hasUpdate {
                 Button(L10n.tr(hasUpdate ? "更新" : "添加遥控器"), action: install)
                     .buttonStyle(.borderedProminent)
                     .disabled(!canInstall)
@@ -381,240 +413,31 @@ private struct ResourceCard: View {
 private struct LibraryEntry: Identifiable {
     let source: RemoteSubscription
     let listing: RemoteListing
-    var id: String { source.id + ":" + listing.id }
-}
-
-enum AppSettingsPane: String, CaseIterable, Identifiable {
-    case permissions, sources, media
-    var id: Self { self }
-    var title: String {
-        switch self {
-        case .permissions: L10n.tr("权限与引导")
-        case .sources: L10n.tr("订阅源")
-        case .media: L10n.tr("多媒体")
-        }
-    }
-}
-
-struct AppSettingsView: View {
-    let model: RemoteModel
-    let library: ResourceLibrary
-    let mediaSettings: MediaSettings
-    @Binding var pane: AppSettingsPane
-    let showSetup: () -> Void
-    let previewMedia: ShowMediaPreview
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Picker(L10n.tr("设置"), selection: $pane) {
-                ForEach(AppSettingsPane.allCases) { pane in Text(pane.title).tag(pane) }
-            }
-            .labelsHidden().pickerStyle(.segmented).fixedSize()
-            .padding(14)
-            Divider()
-            switch pane {
-            case .sources:
-                SubscriptionSourcesView(library: library)
-                    .padding(18)
-            case .media:
-                MediaSettingsView(settings: mediaSettings, preview: previewMedia)
-                    .padding(18)
-            case .permissions:
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        permissionsPane
-                        Text(L10n.tr("语言跟随系统设置，支持中文和英语，其他语言使用英语。"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(18).frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-    }
-
-    private var permissionsPane: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(SetupStage.permissions.title)
-                .font(.title2.bold())
-                .accessibilityAddTraits(.isHeader)
-            PermissionChecklist(model: model)
-            if model.shortcutsNeedRestart {
-                Label(L10n.tr("请退出并重新打开无限遥控器，以启用快捷键。"), systemImage: "arrow.clockwise")
-                    .foregroundStyle(.secondary)
-            }
-            HStack {
-                Button(L10n.tr("重新检查"), action: model.refreshPermissions)
-                Spacer()
-                Button(L10n.tr("重新打开使用引导")) {
-                    dismiss()
-                    showSetup()
-                }
-            }
-        }
-    }
-}
-
-private struct SubscriptionSourcesView: View {
-    let library: ResourceLibrary
-    @State private var selection: RemoteSubscription.ID?
-    @State private var editor: SourceEditorRequest?
-    @State private var actionError: String?
-
-    private var selected: RemoteSubscription? { library.sources.first { $0.id == selection } }
-    private var canRefresh: Bool {
-        guard let selected else { return false }
-        return !library.refreshing.contains(selected.id)
-    }
-    private var canRemove: Bool {
-        guard let selected else { return false }
-        return !selected.isDefault && canRefresh && library.installing.isEmpty && library.storageError == nil
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Table(library.sources, selection: $selection) {
-                TableColumn(L10n.tr("名称")) { source in
-                    HStack(spacing: 6) {
-                        Text(source.title).lineLimit(1).help(source.title)
-                        if source.isDefault {
-                            Text(L10n.tr("默认")).font(.caption).foregroundStyle(.secondary)
-                                .fixedSize()
-                        }
-                    }
-                }
-                .width(min: 180, ideal: 210)
-                TableColumn(L10n.tr("目录地址")) { source in
-                    HStack {
-                        Text(source.url.absoluteString)
-                            .lineLimit(1).truncationMode(.middle)
-                            .help(source.url.absoluteString)
-                        Spacer(minLength: 0)
-                        if library.refreshing.contains(source.id) {
-                            ProgressView().controlSize(.small)
-                                .accessibilityLabel(L10n.tr("正在刷新订阅源…"))
-                        } else if let message = library.errors[source.id] {
-                            Image(systemName: "exclamationmark.circle")
-                                .foregroundStyle(.red).help(message).accessibilityLabel(message)
-                        }
-                    }
-                }
-                .width(min: 210)
-            }
-            .accessibilityLabel(L10n.tr("订阅源"))
-            HStack {
-                Button(L10n.tr("添加订阅源")) { openEditor() }
-                    .disabled(library.storageError != nil)
-                Button(L10n.tr("编辑…")) { if let selected { openEditor(selected) } }
-                    .disabled(selected == nil || library.storageError != nil)
-                Button(L10n.tr("移除"), role: .destructive, action: removeSelected)
-                    .disabled(!canRemove)
-                Spacer()
-                Button(L10n.tr("刷新")) {
-                    if let selection { Task { await library.refresh(selection) } }
-                }
-                .disabled(!canRefresh)
-            }
-            if let message = actionError ?? library.storageError ?? selection.flatMap({ library.errors[$0] }) {
-                Text(message).font(.caption).foregroundStyle(.red).textSelection(.enabled)
-            }
-        }
-        .onAppear { selection = library.sources.first?.id }
-        .onChange(of: selection) { actionError = nil }
-        .sheet(item: $editor) { request in
-            SubscriptionSourceEditor(source: request.source) { address, name in
-                try saveSource(request.source, address: address, name: name)
-            }
-        }
-    }
-
-    private func openEditor(_ source: RemoteSubscription? = nil) {
-        editor = SourceEditorRequest(source: source)
-    }
-
-    private func saveSource(_ source: RemoteSubscription?, address: String, name: String) throws {
-        let id = try source.map { try library.updateSource($0.id, url: address, name: name) }
-            ?? library.addSource(address, name: name)
-        actionError = nil
-        selection = id
-        editor = nil
-        if id != source?.id { Task { await library.refresh(id) } }
-    }
-
-    private func removeSelected() {
-        guard let selection else { return }
-        do {
-            try library.removeSource(selection)
-            self.selection = library.sources.first?.id
-            actionError = nil
-        } catch {
-            actionError = error.localizedDescription
-        }
-    }
-}
-
-private struct SourceEditorRequest: Identifiable {
-    let id = UUID()
-    let source: RemoteSubscription?
-}
-
-private struct SubscriptionSourceEditor: View {
-    let source: RemoteSubscription?
-    let save: (String, String) throws -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var name: String
-    @State private var address: String
-    @State private var error: String?
-
-    init(source: RemoteSubscription?, save: @escaping (String, String) throws -> Void) {
-        self.source = source
-        self.save = save
-        _name = State(initialValue: source?.customName ?? "")
-        _address = State(initialValue: source?.url.absoluteString ?? "")
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(L10n.tr(source == nil ? "添加订阅源" : "编辑订阅源")).font(.headline)
-            Form {
-                TextField(L10n.tr("名称"), text: $name, prompt: Text(L10n.tr("自动名称")))
-                TextField(L10n.tr("目录地址"), text: $address, prompt: Text("https://…/catalog.json"))
-                    .disabled(source?.isDefault == true)
-            }
-            .textFieldStyle(.roundedBorder)
-            if let error {
-                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
-            }
-            HStack {
-                Spacer()
-                Button(L10n.tr("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(L10n.tr("保存")) {
-                    do { try save(address, name) } catch { self.error = error.localizedDescription }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(20)
-        .frame(width: 450)
+    var id: String {
+        source.id + ":" + listing.id
     }
 }
 
 struct CatalogPreview: View {
     let url: URL?
-    var fallback: NSImage? = nil
+    var fallback: NSImage?
     @State private var image: NSImage?
 
     var body: some View {
         Group {
-            if let image = image ?? fallback { Image(nsImage: image).resizable().scaledToFit() }
-            else { Image(systemName: "appletvremote.gen4").resizable().scaledToFit().foregroundStyle(.tertiary) }
+            if let image = image ?? fallback {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                Image(systemName: "appletvremote.gen4").resizable().scaledToFit().foregroundStyle(.tertiary)
+            }
         }
         .accessibilityHidden(true)
         .task(id: url) {
             image = nil
             let loaded = await CatalogImage.load(url, maxPixelSize: 280)
-            if !Task.isCancelled { image = loaded }
+            if !Task.isCancelled {
+                image = loaded
+            }
         }
     }
 }
@@ -642,7 +465,9 @@ private struct CatalogBrandMark: View {
         .task(id: url) {
             image = nil
             let loaded = await CatalogImage.load(url, maxPixelSize: 112)
-            if !Task.isCancelled { image = loaded }
+            if !Task.isCancelled {
+                image = loaded
+            }
         }
     }
 }
@@ -654,12 +479,12 @@ private enum CatalogImage {
               !Task.isCancelled, let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(source) == 1,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int, (1...4096).contains(width),
-              let height = properties[kCGImagePropertyPixelHeight] as? Int, (1...4096).contains(height),
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, (1 ... 4096).contains(width),
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, (1 ... 4096).contains(height),
               let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-                kCGImageSourceCreateThumbnailWithTransform: true
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                  kCGImageSourceCreateThumbnailWithTransform: true
               ] as CFDictionary) else { return nil }
         return NSImage(cgImage: bitmap, size: .zero)
     }

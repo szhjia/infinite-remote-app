@@ -1,6 +1,6 @@
 import AppKit
-import Testing
 @testable import RemoteDesk
+import Testing
 
 @Test
 func onlyFocusChangesFromUserInputEventsCountAsUserIntent() {

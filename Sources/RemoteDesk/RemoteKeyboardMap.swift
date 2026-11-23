@@ -1,5 +1,5 @@
-import Foundation
 import Darwin
+import Foundation
 import IOKit.hidsystem
 
 /// The event service can suppress OS key delivery while IOHIDDevice keeps
@@ -37,8 +37,14 @@ final class RemoteKeyboardMap {
 
     func capture(at location: UInt32, usages: [UInt64]) -> Bool {
         guard lock() else { return false }
-        defer { if active == nil { unlock() } }
-        if active?.ownership.usages == usages, isActive(at: location) { return true }
+        defer {
+            if active == nil {
+                unlock()
+            }
+        }
+        if active?.ownership.usages == usages, isActive(at: location) {
+            return true
+        }
         let services = matchingServices()
         guard restore(using: services) else { return false }
         let matching = services.filter { Self.location(of: $0) == location }
@@ -46,34 +52,49 @@ final class RemoteKeyboardMap {
               let id = Self.registryID(of: service), let empty = isEmpty(service), empty else { return false }
         let ownership = Ownership(registryID: id, location: location, usages: usages)
         do {
-            try FileManager.default.createDirectory(at: recoveryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(
+                at: recoveryURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
             try JSONEncoder().encode(ownership).write(to: recoveryURL, options: .atomic)
         } catch { return false }
 
         active = (service, ownership)
         let written = IOHIDServiceClientSetProperty(service, Self.property, ownership.mapping)
-        if written && isActive(at: location) { return true }
+        if written, isActive(at: location) {
+            return true
+        }
         _ = restore(using: services)
         return false
     }
 
     @discardableResult
     func restore() -> Bool {
-        if active == nil && !FileManager.default.fileExists(atPath: recoveryURL.path) { return true }
+        if active == nil, !FileManager.default.fileExists(atPath: recoveryURL.path) {
+            return true
+        }
         guard lock() else { return false }
         defer { unlock() }
         return restore(using: matchingServices())
     }
 
     private func lock() -> Bool {
-        if lockDescriptor >= 0 { return true }
+        if lockDescriptor >= 0 {
+            return true
+        }
         do {
-            try FileManager.default.createDirectory(at: recoveryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(
+                at: recoveryURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
         } catch { return false }
         let file = recoveryURL.appendingPathExtension("lock")
         let descriptor = open(file.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { return false }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { close(descriptor); return false }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            close(descriptor)
+            return false
+        }
         lockDescriptor = descriptor
         return true
     }
@@ -96,14 +117,13 @@ final class RemoteKeyboardMap {
            CFEqual(current, owned.mapping) {
             guard IOHIDServiceClientSetProperty(service, Self.property, [] as CFArray),
                   isEmpty(service) == true else { return false }
-        } else if service == nil && services.isEmpty {
+        } else if service == nil, services.isEmpty {
             // An unavailable event client cannot distinguish a disconnected
             // service from a temporary permission loss. Keep the recovery record.
             return false
         }
-        do { try FileManager.default.removeItem(at: recoveryURL) }
-        catch let error as CocoaError where error.code == .fileNoSuchFile {}
-        catch { return false }
+        do { try FileManager.default.removeItem(at: recoveryURL) } catch let error as CocoaError
+            where error.code == .fileNoSuchFile {} catch { return false }
         active = nil
         return true
     }

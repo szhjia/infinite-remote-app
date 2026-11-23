@@ -11,8 +11,11 @@ final class AppUpdater: ObservableObject {
         guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil,
               Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil else { return nil }
 
-        controller = SPUStandardUpdaterController(startingUpdater: true,
-                                                  updaterDelegate: nil, userDriverDelegate: nil)
+        controller = SPUStandardUpdaterController(
+            startingUpdater: true,
+            updaterDelegate: nil,
+            userDriverDelegate: nil
+        )
         controller.updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheckForUpdates)
     }
 

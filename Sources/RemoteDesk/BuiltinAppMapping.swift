@@ -5,12 +5,12 @@ import RemoteCore
 struct BuiltinAppMapping: Sendable {
     static let youkuBundleID = "com.youku.mac"
 
-    // The Youku client can crash during accessibility navigation. Keep its preset in development builds.
+    /// The Youku client can crash during accessibility navigation. Keep its preset in development builds.
     static func isEnabled(for bundleID: String) -> Bool {
         #if DEBUG
-        return true
+            true
         #else
-        return bundleID != youkuBundleID
+            bundleID != youkuBundleID
         #endif
     }
 
@@ -43,15 +43,21 @@ struct BuiltinAppMapping: Sendable {
                 } else if !(url.path == path || (path == "/" && url.path.isEmpty)) {
                     return false
                 }
-                if let fragmentPrefix, url.fragment?.hasPrefix(fragmentPrefix) != true { return false }
+                if let fragmentPrefix, url.fragment?.hasPrefix(fragmentPrefix) != true {
+                    return false
+                }
                 return true
             }
-            if let fragmentPrefix, url.fragment?.hasPrefix(fragmentPrefix) != true { return false }
+            if let fragmentPrefix, url.fragment?.hasPrefix(fragmentPrefix) != true {
+                return false
+            }
             return true
         }
 
         func matchesWindowTitle(_ title: String) -> Bool {
-            if let titlePrefix { return title.hasPrefix(titlePrefix) }
+            if let titlePrefix {
+                return title.hasPrefix(titlePrefix)
+            }
             return windowTitle == title
         }
 
@@ -64,10 +70,14 @@ struct BuiltinAppMapping: Sendable {
         }
 
         /// Whether this page offers content browsing, either through link URLs or link names.
-        var browsesContent: Bool { videoLinkHost != nil || videoLinkNamePattern != nil }
+        var browsesContent: Bool {
+            videoLinkHost != nil || videoLinkNamePattern != nil
+        }
 
         func controls(_ slot: String) -> Bool {
-            if actions[slot] != nil { return true }
+            if actions[slot] != nil {
+                return true
+            }
             guard browsesContent, let delimiter = slot.firstIndex(of: "-") else { return false }
             return actions[String(slot[..<delimiter])] != nil
         }
@@ -79,7 +89,7 @@ struct BuiltinAppMapping: Sendable {
         let pages: [Page]?
     }
 
-    private static let log = Logger(subsystem: "com.xahecktech.infinite-remote-desk", category: "AppMappings")
+    private static let log = Logger(subsystem: "com.xahacktech.infinite-remote", category: "AppMappings")
 
     static let all: [Self] = {
         guard let directory = Bundle.module.url(forResource: "AppMappings", withExtension: nil) else {
@@ -98,13 +108,26 @@ struct BuiltinAppMapping: Sendable {
                         let decoder = JSONDecoder()
                         let target = AppTarget(bundleID: bundleID)
                         if let document = try? decoder.decode(Document.self, from: data) {
-                            return Self(target: target, actions: document.actions, browsing: document.browsing ?? [:],
-                                        pages: document.pages ?? [])
+                            return Self(
+                                target: target,
+                                actions: document.actions,
+                                browsing: document.browsing ?? [:],
+                                pages: document.pages ?? []
+                            )
                         }
-                        return Self(target: target, actions: try decoder.decode([String: AgentAction].self, from: data),
-                                    browsing: [:], pages: [])
+                        return try Self(
+                            target: target,
+                            actions: decoder.decode([String: AgentAction].self, from: data),
+                            browsing: [:],
+                            pages: []
+                        )
                     } catch {
-                        log.error("Could not read app mapping \(file.lastPathComponent, privacy: .public): \(String(describing: error), privacy: .public)")
+                        let filename = file.lastPathComponent
+                        let reason = String(describing: error)
+                        log
+                            .error(
+                                "Could not read app mapping \(filename, privacy: .public): \(reason, privacy: .public)"
+                            )
                         return nil
                     }
                 }

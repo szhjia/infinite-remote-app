@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 @testable import RemoteDesk
+import Testing
 
 @Test func relaunchWaitsForThePreviousProcessToExit() async throws {
     let directory = FileManager.default.temporaryDirectory
@@ -17,7 +17,11 @@ import Testing
     previous.executableURL = URL(fileURLWithPath: "/bin/sleep")
     previous.arguments = ["15"]
     try previous.run()
-    defer { if previous.isRunning { previous.terminate() } }
+    defer {
+        if previous.isRunning {
+            previous.terminate()
+        }
+    }
 
     try AppRelaunch.schedule(after: previous.processIdentifier, bundleURL: directory, executableURL: executable)
     try await Task.sleep(for: .milliseconds(300))

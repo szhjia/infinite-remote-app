@@ -33,7 +33,9 @@ final class FinderNavigation {
     func reset() {
         sidebarRow = nil
         highlight?.orderOut(nil)
-        if let sidebarInputMonitor { NSEvent.removeMonitor(sidebarInputMonitor) }
+        if let sidebarInputMonitor {
+            NSEvent.removeMonitor(sidebarInputMonitor)
+        }
         sidebarInputMonitor = nil
     }
 
@@ -49,82 +51,155 @@ final class FinderNavigation {
             return
         }
         guard let browser = browser(context) else {
-            if let key = command.nativeKey { try AgentRunner.post(key, pid: context.pid) }
+            try postNativeKey(for: command, pid: context.pid)
             return
         }
         let side = sidebarRow
         let app = AXUIElementCreateApplication(context.pid)
         let selected = side ?? selection(in: browser).first
         let focused = Accessibility.element(app, kAXFocusedUIElementAttribute)
-        let menuOpen = focused.map(isInsideMenu) == true || [app, browser.content, selected].compactMap { $0 }.contains {
-            Accessibility.element($0, kAXShownMenuUIElementAttribute) != nil
-        }
+        let menuOpen = focused.map(isInsideMenu) == true || [app, browser.content, selected].compactMap(\.self)
+            .contains {
+                Accessibility.element($0, kAXShownMenuUIElementAttribute) != nil
+            }
         if menuOpen {
-            if let key = command.nativeKey { try AgentRunner.post(key, pid: context.pid) }
+            try postNativeKey(for: command, pid: context.pid)
             return
         }
+        try navigate(command, in: browser, sidebarItem: side, selected: selected, context: context)
+    }
+
+    private func postNativeKey(for command: FinderCommand, pid: pid_t) throws {
+        if let key = command.nativeKey {
+            try AgentRunner.post(key, pid: pid)
+        }
+    }
+
+    private func navigate(
+        _ command: FinderCommand,
+        in browser: Browser,
+        sidebarItem: AXUIElement?,
+        selected: AXUIElement?,
+        context: ForegroundContext
+    ) throws {
         switch command {
         case .sidebar:
-            guard let sidebar = browser.sidebar, let area = browser.sidebarArea else { throw Failure.noSidebar }
-            let rows = sidebarRows(sidebar)
-            guard let row = rows.first(where: { Accessibility.value($0, kAXSelectedAttribute) as? Bool == true })
-                ?? rows.first(where: { isVisible($0, in: area) }) else { throw Failure.noSidebar }
-            try mark(row, in: area)
+            try focusSidebar(in: browser)
         case .content:
             reset()
             if let row = selection(in: browser).first ?? items(in: browser).first {
                 try select(row, in: browser, pid: context.pid)
             }
         case .up, .down, .left, .right:
-            if let side, let sidebar = browser.sidebar, let area = browser.sidebarArea {
-                let rows = sidebarRows(sidebar)
-                guard let index = rows.firstIndex(where: { CFEqual(side, $0) }) else { reset(); return }
-                if command == .up || command == .down {
-                    let next = index + (command == .up ? -1 : 1)
-                    if rows.indices.contains(next) { try mark(rows[next], in: area) }
-                } else {
-                    _ = action(command == .left ? "AXCollapse" : "AXExpand", on: side)
-                }
-            } else if let key = command.nativeKey {
-                try AgentRunner.post(key, pid: context.pid)
-            }
+            try move(command, from: sidebarItem, in: browser, pid: context.pid)
         case .pageUp, .pageDown:
-            let delta = command == .pageDown ? 1 : -1
-            if let side, let sidebar = browser.sidebar, let area = browser.sidebarArea {
-                let rows = sidebarRows(sidebar)
-                if let row = page(from: side, in: rows, container: sidebar, area: area, delta: delta) {
-                    reveal(row, in: rows, area: area)
-                    try mark(row, in: area)
-                }
-            } else {
-                let rows = items(in: browser)
-                if let row = page(from: selected, in: rows, container: browser.content,
-                                  area: browser.contentArea, delta: delta) {
-                    reveal(row, in: rows, area: browser.contentArea)
-                    try select(row, in: browser, pid: context.pid)
-                }
-            }
+            try movePage(
+                command == .pageDown ? 1 : -1,
+                in: browser,
+                sidebarItem: sidebarItem,
+                selected: selected,
+                pid: context.pid
+            )
         case .open:
-            if let side, let area = browser.sidebarArea {
-                try click(side, in: area, button: .left, context: context)
-                reset()
-            } else if !selection(in: browser).isEmpty {
-                try AgentRunner.post(keyCode: UInt16(kVK_ANSI_O), flags: .maskCommand, pid: context.pid)
-            } else { throw Failure.noSelection }
+            try open(in: browser, sidebarItem: sidebarItem, context: context)
         case .contextMenu:
-            guard let selected else { throw Failure.noSelection }
-            if action(kAXShowMenuAction, on: selected) { return }
-            guard let area = side == nil ? browser.contentArea : browser.sidebarArea else { throw Failure.unavailable }
-            try click(selected, in: area, button: .right, context: context)
+            let area = sidebarItem == nil ? browser.contentArea : browser.sidebarArea
+            try showContextMenu(for: selected, in: area, context: context)
         case .parent, .historyBack:
             reset()
-            try AgentRunner.post(keyCode: UInt16(command == .parent ? kVK_UpArrow : kVK_ANSI_LeftBracket),
-                                 flags: .maskCommand, pid: context.pid)
+            try AgentRunner.post(
+                keyCode: UInt16(command == .parent ? kVK_UpArrow : kVK_ANSI_LeftBracket),
+                flags: .maskCommand,
+                pid: context.pid
+            )
         case .escape:
             break // Handled before examining the current Finder view.
         }
     }
 
+    private func focusSidebar(in browser: Browser) throws {
+        guard let sidebar = browser.sidebar, let area = browser.sidebarArea else { throw Failure.noSidebar }
+        let rows = sidebarRows(sidebar)
+        guard let row = rows.first(where: { Accessibility.value($0, kAXSelectedAttribute) as? Bool == true })
+            ?? rows.first(where: { isVisible($0, in: area) }) else { throw Failure.noSidebar }
+        try mark(row, in: area)
+    }
+
+    private func move(
+        _ command: FinderCommand,
+        from sidebarItem: AXUIElement?,
+        in browser: Browser,
+        pid: pid_t
+    ) throws {
+        guard let sidebarItem, let sidebar = browser.sidebar, let area = browser.sidebarArea else {
+            try postNativeKey(for: command, pid: pid)
+            return
+        }
+        let rows = sidebarRows(sidebar)
+        guard let index = rows.firstIndex(where: { CFEqual(sidebarItem, $0) }) else {
+            reset()
+            return
+        }
+        if command == .up || command == .down {
+            let next = index + (command == .up ? -1 : 1)
+            if rows.indices.contains(next) {
+                try mark(rows[next], in: area)
+            }
+        } else {
+            _ = action(command == .left ? "AXCollapse" : "AXExpand", on: sidebarItem)
+        }
+    }
+
+    private func movePage(
+        _ delta: Int,
+        in browser: Browser,
+        sidebarItem: AXUIElement?,
+        selected: AXUIElement?,
+        pid: pid_t
+    ) throws {
+        if let sidebarItem, let sidebar = browser.sidebar, let area = browser.sidebarArea {
+            let rows = sidebarRows(sidebar)
+            if let row = page(from: sidebarItem, in: rows, container: sidebar, area: area, delta: delta) {
+                reveal(row, in: rows, area: area)
+                try mark(row, in: area)
+            }
+        } else {
+            let rows = items(in: browser)
+            if let row = page(
+                from: selected,
+                in: rows,
+                container: browser.content,
+                area: browser.contentArea,
+                delta: delta
+            ) {
+                reveal(row, in: rows, area: browser.contentArea)
+                try select(row, in: browser, pid: pid)
+            }
+        }
+    }
+
+    private func open(in browser: Browser, sidebarItem: AXUIElement?, context: ForegroundContext) throws {
+        if let sidebarItem, let area = browser.sidebarArea {
+            try click(sidebarItem, in: area, button: .left, context: context)
+            reset()
+        } else if !selection(in: browser).isEmpty {
+            try AgentRunner.post(keyCode: UInt16(kVK_ANSI_O), flags: .maskCommand, pid: context.pid)
+        } else {
+            throw Failure.noSelection
+        }
+    }
+
+    private func showContextMenu(for selected: AXUIElement?, in area: AXUIElement?, context: ForegroundContext) throws {
+        guard let selected else { throw Failure.noSelection }
+        if action(kAXShowMenuAction, on: selected) {
+            return
+        }
+        guard let area else { throw Failure.unavailable }
+        try click(selected, in: area, button: .right, context: context)
+    }
+}
+
+extension FinderNavigation {
     private func browser(_ context: ForegroundContext) -> Browser? {
         guard context.bundleID == AppTarget.finder.bundleID, let window = context.window else { return nil }
         let app = AXUIElementCreateApplication(context.pid)
@@ -133,15 +208,22 @@ final class FinderNavigation {
             ["ListView", "IconView"].contains(Accessibility.string(child, kAXIdentifierAttribute) ?? "")
         }) else { return nil }
         if let focused = Accessibility.element(app, kAXFocusedUIElementAttribute),
-           [kAXTextFieldRole, kAXTextAreaRole, "AXSearchField"].contains(role(focused)) {
-            // Finder also exposes selected file names as AXTextFields. They belong
-            // to the content view, and only the inline editor has a text range.
-            if !isDescendant(focused, of: content)
-                || Accessibility.value(focused, kAXSelectedTextRangeAttribute) != nil { return nil }
+           [kAXTextFieldRole, kAXTextAreaRole, "AXSearchField"].contains(role(focused)),
+           // Finder also exposes selected file names as AXTextFields. They belong
+           // to the content view, and only the inline editor has a text range.
+           !isDescendant(focused, of: content)
+           || Accessibility.value(focused, kAXSelectedTextRangeAttribute) != nil {
+            return nil
         }
         let sidebar = containers.first { parent, child in !CFEqual(parent, area) && role(child) == kAXOutlineRole }
-        return Browser(window: window, content: content, contentArea: area, sidebar: sidebar?.1,
-                       sidebarArea: sidebar?.0, isList: role(content) == kAXOutlineRole || role(content) == kAXTableRole)
+        return Browser(
+            window: window,
+            content: content,
+            contentArea: area,
+            sidebar: sidebar?.1,
+            sidebarArea: sidebar?.0,
+            isList: role(content) == kAXOutlineRole || role(content) == kAXTableRole
+        )
     }
 
     private func browserContainers(in window: AXUIElement) -> [(AXUIElement, AXUIElement)] {
@@ -155,7 +237,9 @@ final class FinderNavigation {
                 case kAXSplitGroupRole, kAXGroupRole, kAXUnknownRole:
                     visit(child, scrollArea: scrollArea, depth: depth - 1)
                 default:
-                    if let scrollArea { containers.append((scrollArea, child)) }
+                    if let scrollArea {
+                        containers.append((scrollArea, child))
+                    }
                 }
             }
         }
@@ -173,7 +257,9 @@ final class FinderNavigation {
     }
 
     private func items(in browser: Browser) -> [AXUIElement] {
-        if browser.isList { return sidebarRows(browser.content) }
+        if browser.isList {
+            return sidebarRows(browser.content)
+        }
         // Finder exposes icons beneath section containers on current macOS.
         return Accessibility.children(browser.content).flatMap { child in
             ["AXSection", kAXGroupRole].contains(role(child)) ? Accessibility.children(child) : [child]
@@ -203,8 +289,13 @@ final class FinderNavigation {
         try click(item, in: browser.contentArea, button: .left, context: context)
     }
 
-    private func page(from selected: AXUIElement?, in rows: [AXUIElement], container: AXUIElement,
-                      area: AXUIElement, delta: Int) -> AXUIElement? {
+    private func page(
+        from selected: AXUIElement?,
+        in rows: [AXUIElement],
+        container: AXUIElement,
+        area: AXUIElement,
+        delta: Int
+    ) -> AXUIElement? {
         guard !rows.isEmpty else { return nil }
         let selectedIndex = selected.flatMap { item in rows.firstIndex(where: { CFEqual($0, item) }) }
         let visible: [AXUIElement]
@@ -212,9 +303,10 @@ final class FinderNavigation {
             visible = exposed
         } else {
             let anchor = selectedIndex ?? 0
-            visible = rows[max(0, anchor - 128)..<min(rows.count, anchor + 129)].filter { isVisible($0, in: area) }
+            visible = rows[max(0, anchor - 128) ..< min(rows.count, anchor + 129)].filter { isVisible($0, in: area) }
         }
-        let index = selectedIndex ?? visible.first.flatMap { item in rows.firstIndex(where: { CFEqual($0, item) }) } ?? 0
+        let index = selectedIndex ?? visible.first
+            .flatMap { item in rows.firstIndex(where: { CFEqual($0, item) }) } ?? 0
         return rows[min(rows.count - 1, max(0, index + delta * max(1, visible.count)))]
     }
 
@@ -233,8 +325,12 @@ final class FinderNavigation {
         }
         let visible = rowRect.intersection(areaRect)
         guard !visible.isEmpty, let primary = NSScreen.screens.first else { throw Failure.unavailable }
-        let panel = highlight ?? NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                        backing: .buffered, defer: true)
+        let panel = highlight ?? NSPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
         if highlight == nil {
             panel.isReleasedWhenClosed = false
             panel.ignoresMouseEvents = true
@@ -257,13 +353,21 @@ final class FinderNavigation {
                 self?.reset()
             }
         }
-        panel.setFrame(NSRect(x: visible.minX, y: primary.frame.maxY - visible.maxY,
-                              width: visible.width, height: visible.height), display: true)
+        panel.setFrame(NSRect(
+            x: visible.minX,
+            y: primary.frame.maxY - visible.maxY,
+            width: visible.width,
+            height: visible.height
+        ), display: true)
         panel.orderFrontRegardless()
     }
 
-    private func click(_ item: AXUIElement, in area: AXUIElement, button: CGMouseButton,
-                       context: ForegroundContext) throws {
+    private func click(
+        _ item: AXUIElement,
+        in area: AXUIElement,
+        button: CGMouseButton,
+        context: ForegroundContext
+    ) throws {
         guard context.matches(.current()), let itemFrame = Accessibility.frame(item),
               let areaFrame = Accessibility.frame(area) else {
             throw Failure.unavailable
@@ -272,21 +376,32 @@ final class FinderNavigation {
         guard !visible.isEmpty else { throw Failure.unavailable }
         let point = CGPoint(x: visible.midX, y: visible.midY)
         var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
-              let hit, isDescendant(hit, of: item),
-              let down = CGEvent(mouseEventSource: nil, mouseType: button == .right ? .rightMouseDown : .leftMouseDown,
-                                 mouseCursorPosition: point, mouseButton: button),
-              let up = CGEvent(mouseEventSource: nil, mouseType: button == .right ? .rightMouseUp : .leftMouseUp,
-                               mouseCursorPosition: point, mouseButton: button) else { throw Failure.unavailable }
-        AgentRunner.postRemoteEvent(down, pid: nil)
-        AgentRunner.postRemoteEvent(up, pid: nil)
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) ==
+            .success,
+            let hit, isDescendant(hit, of: item),
+            let mouseDown = CGEvent(
+                mouseEventSource: nil,
+                mouseType: button == .right ? .rightMouseDown : .leftMouseDown,
+                mouseCursorPosition: point,
+                mouseButton: button
+            ),
+            let mouseUp = CGEvent(
+                mouseEventSource: nil,
+                mouseType: button == .right ? .rightMouseUp : .leftMouseUp,
+                mouseCursorPosition: point,
+                mouseButton: button
+            ) else { throw Failure.unavailable }
+        AgentRunner.postRemoteEvent(mouseDown, pid: nil)
+        AgentRunner.postRemoteEvent(mouseUp, pid: nil)
     }
 
     private func isDescendant(_ element: AXUIElement, of parent: AXUIElement) -> Bool {
         var current: AXUIElement? = element
-        for _ in 0..<8 {
+        for _ in 0 ..< 8 {
             guard let node = current else { return false }
-            if CFEqual(node, parent) { return true }
+            if CFEqual(node, parent) {
+                return true
+            }
             current = Accessibility.element(node, kAXParentAttribute)
         }
         return false
@@ -304,14 +419,14 @@ final class FinderNavigation {
         guard let rect = Accessibility.frame(element), let viewport = Accessibility.frame(area) else { return false }
         return rect.intersects(viewport)
     }
-
 }
 
 extension FinderCommand {
     var nativeKey: KeyboardShortcut? {
         let keys: [Self: String] = [.up: "up", .down: "down", .left: "left", .right: "right",
                                     .open: "ok", .parent: "back"]
-        guard let slot = keys[self], case let .foregroundKey(shortcut) = AgentProfile.defaults.actions[slot] else { return nil }
+        guard let slot = keys[self],
+              case let .foregroundKey(shortcut) = AgentProfile.defaults.actions[slot] else { return nil }
         return shortcut
     }
 }

@@ -14,9 +14,9 @@ Install this version manually once to enable future updates through **Check for 
 
 ## Usage
 
-1. Launch `dist/Infinite Remote.app`. New installations contain no real remote models. The skippable setup walks through adding a model, Input Monitoring, Accessibility, and a connection check; reopen it from Settings at any time. The interface follows the system language, with English fallback.
-2. Open Library in the sidebar. Install a model from a working subscription, or choose Import ZIP to select a local ZIP directly; an unpacked model folder also works. No extraction step is needed for ZIP import. Installed models appear in the sidebar and remain available offline, even while disconnected.
-3. Pair the remote in macOS Bluetooth settings and select its installed model. Start with Accessibility. If the app still cannot read buttons, grant Input Monitoring separately. Return to the app to recheck, and reopen it if macOS asks.
+1. Launch `dist/Infinite Remote.app`. Choose your remote model in setup, add it, and pair the remote in macOS Bluetooth settings. The guide detects the connection. You can choose Continue Later to open the workbench and resume the guide from Settings. The interface follows the system language, with English fallback.
+2. For a local model or a different subscription, open Library in the sidebar. Import ZIP accepts both a local ZIP and an unpacked model folder. Installed models remain available offline and while the remote is disconnected.
+3. Grant Accessibility and, if the app still cannot read buttons, Input Monitoring. Return to the app to recheck and reopen it if prompted. In Test a Physical Button, press and release a button on the remote. The guide shows its name and confirms the release while mapped actions are paused. Choose Open Key Mapping to continue.
 4. Select a single-press, double-press, or long-press action and click Save. For an unrecognized signal, select the row and choose Calibrate current key manually from the menu beside Restore Defaults. Model-supplied default actions can be saved as named configurations; user mappings and learned inputs remain separate from installed resources.
 5. Pause responses from the toolbar. The workbench title bar controls the floating remote model. Use the model’s top-left button or context menu to open or close the workbench. When the workbench first opens, the menu bar icon appears and can reopen either window separately. Diagnostics report press/release events and suspend the app’s own configured actions.
 6. Open Settings → Media Settings to choose up to nine local applications. With the Xiaomi package defaults, Live opens the selector; Left/Right navigate, OK opens and Back closes. The menu beside Restore Defaults provides personal configuration selection, import and export.
@@ -39,6 +39,8 @@ The following defaults come from the Xiaomi v2 package, rather than the applicat
 | Menu | Open the running-application switcher |
 | Live | Media application selector |
 
+Infinite Remote 0.0.2 and later supports the Xiaomi 2 Pro microphone. To use it, choose Set Up the Remote Microphone after the button test or later in Settings → Permissions and Setup. The guide checks for BlackHole 2ch and Bluetooth access. It offers the download only if the driver is missing. Once the driver is available, select BlackHole 2ch in the app you dictate into, then hold the physical voice button to speak and release it to stop. Remote buttons and the Mac microphone work without the driver.
+
 In ChatGPT settings, set Dictation Shortcut to F5. If “Press once to dictate” is bound to Return, remove that binding. Focus the Codex input, hold the remote's microphone button while speaking, release it, and wait for the text to appear. You can configure OK as `⌘Return` to send the transcription. F5 is received directly by ChatGPT; Infinite Remote's pause and diagnostics modes only affect Infinite Remote's own actions.
 
 “Choose system shortcut” reads only combinations currently enabled in macOS. Change a combination in System Settings, return to Infinite Remote, and refresh the selection. Buttons without an assigned action, including volume buttons, can continue to be handled by macOS. Infinite Remote listens to HID non-exclusively, so a configured action may run alongside the remote's original system behavior.
@@ -55,6 +57,23 @@ swift test
 ./scripts/build-app.sh
 open "dist/Infinite Remote.app"
 ```
+
+### Lint and Formatting
+
+Install SwiftLint and SwiftFormat with Homebrew Bundle, then run the read-only checks:
+
+```sh
+brew bundle
+./scripts/lint.sh
+```
+
+The lint script runs SwiftLint in strict mode and SwiftFormat in lint mode without modifying source files. Both tools check `Sources` and `Tests` only. To apply the configured formatting rules, run:
+
+```sh
+./scripts/format.sh
+```
+
+The format command rewrites only Swift files in `Sources` and `Tests`; review the resulting diff before building or committing.
 
 The build script produces an app bundle for the local architecture. It uses ad hoc signing by default, and macOS may request Input Monitoring and Accessibility access again after the binary changes. For repeated testing with a physical remote, inspect available identities with `security find-identity -v -p codesigning`, then build with the same Apple Development identity:
 

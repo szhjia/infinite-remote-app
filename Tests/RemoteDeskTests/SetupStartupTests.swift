@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 @testable import RemoteDesk
+import Testing
 
 @Test
 func firstRunStaysInSetupUntilFinishedEvenAfterInstallingAModel() throws {
@@ -9,7 +9,9 @@ func firstRunStaysInSetupUntilFinishedEvenAfterInstallingAModel() throws {
     defer { defaults.removePersistentDomain(forName: suite) }
 
     #expect(SetupStartup.requiresGuide(in: defaults, hasModel: false))
+    #expect(SetupStartup.stage(in: defaults) == .remote)
     SetupStartup.begin(in: defaults)
+    #expect(SetupStartup.stage(in: defaults) == .remote)
     let resumed = try #require(UserDefaults(suiteName: suite))
     #expect(SetupStartup.requiresGuide(in: resumed, hasModel: true))
     SetupStartup.finish(in: resumed)
@@ -35,16 +37,16 @@ func deferredSetupRestoresTheLastStepWithoutMarkingItFinished() throws {
     defer { defaults.removePersistentDomain(forName: suite) }
 
     SetupStartup.begin(in: defaults)
-    #expect(SetupStartup.stage(in: defaults, hasModel: false) == .welcome)
+    #expect(SetupStartup.stage(in: defaults) == .remote)
     SetupStartup.save(.permissions, in: defaults)
 
     let reopened = try #require(UserDefaults(suiteName: suite))
     #expect(SetupStartup.requiresGuide(in: reopened, hasModel: true))
-    #expect(SetupStartup.stage(in: reopened, hasModel: true) == .permissions)
+    #expect(SetupStartup.stage(in: reopened) == .permissions)
 
     SetupStartup.finish(in: reopened)
     #expect(!SetupStartup.requiresGuide(in: reopened, hasModel: true))
-    #expect(SetupStartup.stage(in: reopened, hasModel: true) == .welcome)
+    #expect(SetupStartup.stage(in: reopened) == .remote)
 }
 
 @Test
@@ -54,7 +56,7 @@ func unfinishedLegacyGuideWithInstalledRemoteResumesAtConnection() throws {
     defer { defaults.removePersistentDomain(forName: suite) }
 
     SetupStartup.begin(in: defaults)
-    #expect(SetupStartup.stage(in: defaults, hasModel: true) == .remote)
+    #expect(SetupStartup.stage(in: defaults) == .remote)
 }
 
 @Test
@@ -63,18 +65,22 @@ func driverStepResumesAfterRestartWithoutShiftingSavedLegacySteps() throws {
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     SetupStartup.begin(in: defaults)
-    #expect(SetupStage.welcome.adjacent(1) == .voiceDriver)
-    #expect(SetupStage.voiceDriver.position == 1)
-    #expect(SetupStage.voiceDriver.adjacent(1) == .remote)
-    #expect(SetupStage.remote.adjacent(-1) == .voiceDriver)
+    #expect(SetupStage.buttonSteps == [.remote, .permissions, .ready])
+    #expect(SetupStage.voiceDriver.position == nil)
+    #expect(SetupStage.ready.position == 3)
+    #expect(SetupStage.remote.previous == nil)
 
     SetupStartup.save(.voiceDriver, in: defaults)
     let reopened = try #require(UserDefaults(suiteName: suite))
     #expect(SetupStartup.requiresGuide(in: reopened, hasModel: false))
-    #expect(SetupStartup.stage(in: reopened, hasModel: false) == .voiceDriver)
+    #expect(reopened.integer(forKey: "RemoteDesk.setupStage") == 4)
+    #expect(SetupStartup.stage(in: reopened) == .voiceDriver)
 
-    reopened.set(1, forKey: "RemoteDesk.setupStage")
-    #expect(SetupStartup.stage(in: reopened, hasModel: true) == .remote)
-    reopened.set(2, forKey: "RemoteDesk.setupStage")
-    #expect(SetupStartup.stage(in: reopened, hasModel: true) == .permissions)
+    let legacy: [SetupStage] = [.welcome, .remote, .permissions, .ready, .voiceDriver]
+    for (rawValue, stage) in legacy.enumerated() {
+        reopened.set(rawValue, forKey: "RemoteDesk.setupStage")
+        #expect(SetupStartup.stage(in: reopened) == stage)
+    }
+    reopened.set(99, forKey: "RemoteDesk.setupStage")
+    #expect(SetupStartup.stage(in: reopened) == .remote)
 }

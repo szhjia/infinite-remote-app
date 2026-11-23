@@ -13,7 +13,7 @@ private let consumerEnter = InputCode(collectionPage: 12, collectionUsage: 1, pa
     config.activeAgentID = AgentProfile.chatGPT.id
     config.selectDevice(xiaomi)
     config.updateRemote { $0.learn(enter, as: "ok") }
-    let shortcut = SystemHotKey(keyCode: 120, flags: 262144)
+    let shortcut = SystemHotKey(keyCode: 120, flags: 262_144)
     config.agents[0].actions["tv"] = .systemShortcut(shortcut)
 
     let restored = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(config))
@@ -74,7 +74,10 @@ func mediaSwitcherKeepsEveryAppOnOneRow(_ count: Int) {
 @Test func learningSameSignalMovesRatherThanDuplicatesBinding() {
     var config = Configuration()
     config.selectDevice(xiaomi)
-    config.updateRemote { $0.learn(enter, as: "ok"); $0.learn(enter, as: "back") }
+    config.updateRemote {
+        $0.learn(enter, as: "ok")
+        $0.learn(enter, as: "back")
+    }
     #expect(config.activeRemote?.input(for: "ok") == nil)
     #expect(config.match(device: xiaomi, input: enter) == "back")
 

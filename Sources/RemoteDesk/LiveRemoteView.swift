@@ -44,22 +44,31 @@ struct LiveRemoteView: View {
     }
 
     private var casing: some View {
-        RemoteArtwork(definition: model.remoteDefinition,
-                      highlight: { _ in .clear },
-                      help: help(for:), activate: { key in
-                          pointerKey = nil
-                          model.pressVirtualKey(key)
-                      },
-                      onKeyPressChanged: { key, pressed in
-                          if pressed { pointerKey = key }
-                          else if pointerKey == key { pointerKey = nil }
-                      })
-            .disabled(!model.connected)
-            .background(RemoteDragSurface())
-            .overlay {
-                RemoteKeyFeedback(layout: model.remoteDefinition.layout,
-                                  pressedKey: pointerKey ?? model.pressedHardwareKey, release: release)
+        RemoteArtwork(
+            definition: model.remoteDefinition,
+            highlight: { _ in .clear },
+            help: help(for:),
+            activate: { key in
+                pointerKey = nil
+                model.pressVirtualKey(key)
+            },
+            onKeyPressChanged: { key, pressed in
+                if pressed {
+                    pointerKey = key
+                } else if pointerKey == key {
+                    pointerKey = nil
+                }
             }
+        )
+        .disabled(!model.connected)
+        .background(RemoteDragSurface())
+        .overlay {
+            RemoteKeyFeedback(
+                layout: model.remoteDefinition.layout,
+                pressedKey: pointerKey ?? model.pressedHardwareKey,
+                release: release
+            )
+        }
         .contentShape(Rectangle())
         .contextMenu {
             Text(L10n.format("无限遥控器 · %@", String(describing: model.connectionStatus)))
@@ -71,7 +80,11 @@ struct LiveRemoteView: View {
         }
         .onChange(of: model.lastKeyRelease) { _, event in release = event }
         .onChange(of: model.remoteDefinition.id) { _, _ in clearFeedback() }
-        .onChange(of: model.connected) { _, connected in if !connected { clearFeedback() } }
+        .onChange(of: model.connected) { _, connected in
+            if !connected {
+                clearFeedback()
+            }
+        }
         .onDisappear {
             clearFeedback()
         }
@@ -96,9 +109,8 @@ struct LiveRemoteView: View {
 
     private func help(for key: RemoteKey) -> String {
         guard let action = model.profile?.actions[key.id] else { return key.name }
-        return [key.name, action.title, action.detail].compactMap { $0 }.joined(separator: " · ")
+        return [key.name, action.title, action.detail].compactMap(\.self).joined(separator: " · ")
     }
-
 }
 
 private struct RemoteKeyFeedback: View {
@@ -150,14 +162,14 @@ private struct PressedGlass: View {
             Circle().fill(Color(red: 0.20, green: 0.39, blue: 0.56))
         } else {
             #if compiler(>=6.2)
-            if #available(macOS 26, *) {
-                Circle().fill(.white.opacity(0.08))
-                    .glassEffect(.clear.tint(tint.opacity(0.28)), in: Circle())
-            } else {
-                frostedSurface
-            }
+                if #available(macOS 26, *) {
+                    Circle().fill(.white.opacity(0.08))
+                        .glassEffect(.clear.tint(tint.opacity(0.28)), in: Circle())
+                } else {
+                    frostedSurface
+                }
             #else
-            frostedSurface
+                frostedSurface
             #endif
         }
     }
@@ -199,7 +211,7 @@ private struct ReleaseRipple: View {
             colors: [.white, Color(red: 0.48, green: 0.78, blue: 1).opacity(0.8)],
             startPoint: .topLeading, endPoint: .bottomTrailing
         ), lineWidth: lineWidth)
-        .frame(width: diameter, height: diameter)
+            .frame(width: diameter, height: diameter)
     }
 }
 
@@ -208,41 +220,57 @@ private struct DockedRemoteLayout: Layout {
     private let leadingInset: CGFloat = 8
     private let toolbarSpacing: CGFloat = 4
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         let toolbarHeight = subviews[0].sizeThatFits(.unspecified).height
         let artworkY = bounds.minY + toolbarHeight + toolbarSpacing
-        let height = min(LiveRemoteView.preferredHeight, max(0, bounds.maxY - artworkY),
-                         max(0, bounds.width - leadingInset) / ratio)
+        let height = min(
+            LiveRemoteView.preferredHeight,
+            max(0, bounds.maxY - artworkY),
+            max(0, bounds.width - leadingInset) / ratio
+        )
         let width = height * ratio
-        let x = bounds.minX + leadingInset
+        let leadingEdge = bounds.minX + leadingInset
 
-        subviews[0].place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
-                          proposal: ProposedViewSize(width: width, height: toolbarHeight))
-        subviews[1].place(at: CGPoint(x: x, y: artworkY), anchor: .topLeading,
-                          proposal: ProposedViewSize(width: width, height: height))
+        subviews[0].place(
+            at: CGPoint(x: leadingEdge, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: width, height: toolbarHeight)
+        )
+        subviews[1].place(
+            at: CGPoint(x: leadingEdge, y: artworkY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: width, height: height)
+        )
     }
 }
 
 private struct RemoteDragSurface: NSViewRepresentable {
-    func makeNSView(context: Context) -> DragView { DragView() }
-    func updateNSView(_ nsView: DragView, context: Context) {}
+    func makeNSView(context _: Context) -> DragView {
+        DragView()
+    }
+
+    func updateNSView(_: DragView, context _: Context) {}
 
     final class DragView: NSView {
         private var workspaceDragOffset: NSPoint?
 
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
+            true
+        }
 
         override func mouseDown(with event: NSEvent) {
             workspaceDragOffset = nil
             guard let window else { return }
             if let workspace = window.parent {
                 let pointer = window.convertPoint(toScreen: event.locationInWindow)
-                workspaceDragOffset = NSPoint(x: pointer.x - workspace.frame.minX,
-                                              y: pointer.y - workspace.frame.minY)
+                workspaceDragOffset = NSPoint(
+                    x: pointer.x - workspace.frame.minX,
+                    y: pointer.y - workspace.frame.minY
+                )
             } else if window.isMovable {
                 window.performDrag(with: event)
             }
@@ -256,7 +284,7 @@ private struct RemoteDragSurface: NSViewRepresentable {
             window.setFrameTopLeftPoint(NSPoint(x: workspace.frame.maxX, y: workspace.frame.maxY))
         }
 
-        override func mouseUp(with event: NSEvent) {
+        override func mouseUp(with _: NSEvent) {
             workspaceDragOffset = nil
         }
     }

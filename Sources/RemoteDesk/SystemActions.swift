@@ -60,8 +60,7 @@ enum SystemActions {
             process.terminationHandler = { process in
                 continuation.resume(returning: process.terminationStatus)
             }
-            do { try process.run() }
-            catch { continuation.resume(throwing: error) }
+            do { try process.run() } catch { continuation.resume(throwing: error) }
         }
         guard status == 0 else { throw Failure.displaySleepFailed }
     }
@@ -88,11 +87,17 @@ enum SystemActions {
         guard CGPreflightPostEventAccess() else { throw Failure.permission }
         for state in [NX_KEYDOWN, NX_KEYUP] {
             let flags = Int(state) << 8
-            let event = NSEvent.otherEvent(with: .systemDefined, location: .zero,
-                                           modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(flags)),
-                                           timestamp: 0, windowNumber: 0, context: nil,
-                                           subtype: Int16(NX_SUBTYPE_AUX_CONTROL_BUTTONS),
-                                           data1: (Int(code) << 16) | flags, data2: -1)
+            let event = NSEvent.otherEvent(
+                with: .systemDefined,
+                location: .zero,
+                modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(flags)),
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                subtype: Int16(NX_SUBTYPE_AUX_CONTROL_BUTTONS),
+                data1: (Int(code) << 16) | flags,
+                data2: -1
+            )
             guard let cgEvent = event?.cgEvent else { throw AgentRunner.Failure.unsupportedAction }
             cgEvent.post(tap: .cghidEventTap)
         }
@@ -105,16 +110,16 @@ enum SystemActions {
               let menu = Accessibility.children(bar).first,
               Accessibility.string(menu, kAXRoleAttribute) == kAXMenuBarItemRole,
               ["Apple", "Apple menu", "苹果", "苹果菜单", "Apple 菜单", "Apple 選單", ""].contains(
-                Accessibility.string(menu, kAXTitleAttribute) ?? ""
+                  Accessibility.string(menu, kAXTitleAttribute) ?? ""
               ),
               Accessibility.press(menu) else { throw Failure.appleMenuUnavailable }
     }
 }
 
+@MainActor
 extension SystemHotKey {
-    @MainActor
     var label: String {
-        let flags = CGEventFlags(rawValue: self.flags)
+        let flags = CGEventFlags(rawValue: flags)
         let modifiers = (flags.contains(.maskSecondaryFn) ? "fn " : "")
             + (flags.contains(.maskControl) ? "⌃" : "")
             + (flags.contains(.maskAlternate) ? "⌥" : "")
@@ -124,12 +129,35 @@ extension SystemHotKey {
             36: "↵", 48: "⇥", 49: L10n.tr("空格"), 51: "⌫", 53: "Esc", 76: "⌤", 115: "↖", 116: "⇞",
             117: "⌦", 119: "↘", 121: "⇟", 123: "←", 124: "→", 125: "↓", 126: "↑"
         ]
-        let functionCodes: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
+        let functionCodes: [UInt16] = [
+            122,
+            120,
+            99,
+            118,
+            96,
+            97,
+            98,
+            100,
+            101,
+            109,
+            103,
+            111,
+            105,
+            107,
+            113,
+            106,
+            64,
+            79,
+            80,
+            90
+        ]
         let function = functionCodes.firstIndex(of: keyCode).map { "F\($0 + 1)" }
-        return modifiers + (special[keyCode] ?? function ?? translatedKey ?? L10n.format("键码 %@", String(describing: keyCode)))
+        return modifiers + (special[keyCode] ?? function ?? translatedKey ?? L10n.format(
+            "键码 %@",
+            String(describing: keyCode)
+        ))
     }
 
-    @MainActor
     private var translatedKey: String? {
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
               let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
@@ -139,9 +167,18 @@ extension SystemHotKey {
         var deadKeyState: UInt32 = 0
         var length = 0
         var chars = [UniChar](repeating: 0, count: 8)
-        let status = UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDisplay), 0,
-                                    UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask),
-                                    &deadKeyState, chars.count, &length, &chars)
+        let status = UCKeyTranslate(
+            layout,
+            keyCode,
+            UInt16(kUCKeyActionDisplay),
+            0,
+            UInt32(LMGetKbdType()),
+            OptionBits(kUCKeyTranslateNoDeadKeysMask),
+            &deadKeyState,
+            chars.count,
+            &length,
+            &chars
+        )
         guard status == noErr, length > 0 else { return nil }
         return String(decoding: chars.prefix(length), as: UTF16.self).uppercased()
     }

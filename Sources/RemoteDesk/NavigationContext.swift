@@ -16,7 +16,9 @@ enum GenericNavigation {
         guard let key = parts.first.map(String.init), let page = pageKeys[key] else {
             return slot == "ok" || slot == "back" ? AgentProfile.defaults.actions[slot] : nil
         }
-        if parts.last == "double" { return .foregroundKey(page) }
+        if parts.last == "double" {
+            return .foregroundKey(page)
+        }
         return AgentProfile.defaults.actions[key]
     }
 }
@@ -30,15 +32,16 @@ enum TextInputFocus {
         var element: AXUIElement?
     }
 
-    // Web renderers can publish their focused leaf only after an assistive
-    // client reads the application role and requests the web accessibility tree.
+    /// Web renderers can publish their focused leaf only after an assistive
+    /// client reads the application role and requests the web accessibility tree.
     static func prepare(in app: AXUIElement) {
         AXUIElementSetMessagingTimeout(app, 0.1)
         var pid: pid_t = 0
         if AXUIElementGetPid(app, &pid) == .success,
            let running = NSRunningApplication(processIdentifier: pid),
            running.bundleIdentifier != BuiltinAppMapping.youkuBundleID,
-           let frameworks = running.bundleURL?.appendingPathComponent("Contents/Frameworks/Electron Framework.framework"),
+           let frameworks = running.bundleURL?
+               .appendingPathComponent("Contents/Frameworks/Electron Framework.framework"),
            FileManager.default.fileExists(atPath: frameworks.path) {
             // Electron's documented opt-in for third-party macOS assistive clients.
             AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
@@ -53,7 +56,9 @@ enum TextInputFocus {
             index += 1
             AXUIElementSetMessagingTimeout(node, 0.05)
             let children = Accessibility.children(node)
-            if Accessibility.string(node, kAXRoleAttribute) == "AXWebArea" { return }
+            if Accessibility.string(node, kAXRoleAttribute) == "AXWebArea" {
+                return
+            }
             nodes.append(contentsOf: children.prefix(12))
         }
     }
@@ -62,17 +67,23 @@ enum TextInputFocus {
         guard var node = Accessibility.element(app, kAXFocusedUIElementAttribute) else { return Result() }
         // Only examine the focused leaf and its own ancestors. An unrelated search
         // box elsewhere in the window must never authorize dictation.
-        for _ in 0..<6 {
+        for _ in 0 ..< 6 {
             AXUIElementSetMessagingTimeout(node, 0.1)
             let role = Accessibility.string(node, kAXRoleAttribute)
-            if role == kAXSecureTextFieldSubrole || Accessibility.string(node, kAXSubroleAttribute) == kAXSecureTextFieldSubrole {
+            if role == kAXSecureTextFieldSubrole || Accessibility
+                .string(node, kAXSubroleAttribute) == kAXSecureTextFieldSubrole {
                 return Result(kind: .protectedText, element: node)
             }
-            if role == kAXWindowRole || role == kAXApplicationRole { break }
+            if role == kAXWindowRole || role == kAXApplicationRole {
+                break
+            }
             let editable = Accessibility.value(node, "AXEditable") as? Bool
             let isField = [kAXTextFieldRole, kAXTextAreaRole, "AXSearchField", "AXComboBox"].contains(role)
             if editable == true || isField || isSettable(node, kAXSelectedTextAttribute) {
-                let writable = editable ?? (isSettable(node, kAXValueAttribute) || isSettable(node, kAXSelectedTextAttribute))
+                let writable = editable ?? (isSettable(node, kAXValueAttribute) || isSettable(
+                    node,
+                    kAXSelectedTextAttribute
+                ))
                 let enabled = Accessibility.value(node, kAXEnabledAttribute) as? Bool != false
                 return Result(kind: enabled && writable ? .editable : .protectedText, element: node)
             }
@@ -84,7 +95,8 @@ enum TextInputFocus {
 
     private static func isSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
         var settable = DarwinBoolean(false)
-        return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success && settable.boolValue
+        return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success && settable
+            .boolValue
     }
 }
 
@@ -94,9 +106,13 @@ enum NativePlayer {
 
     static func hasPlaybackSurface(in window: AXUIElement, bundleID: String) -> Bool {
         guard Accessibility.string(window, kAXSubroleAttribute) != kAXDialogSubrole,
-              Accessibility.children(window).allSatisfy({ Accessibility.string($0, kAXRoleAttribute) != kAXSheetRole }) else { return false }
+              !Accessibility.children(window).contains(where: { child in
+                  Accessibility.string(child, kAXRoleAttribute) == kAXSheetRole
+              }) else { return false }
         if bundleID != "com.apple.TV", let document = Accessibility.string(window, kAXDocumentAttribute),
-           URL(string: document)?.isFileURL == true { return true }
+           URL(string: document)?.isFileURL == true {
+            return true
+        }
         // Prefer a movie view or a transport control over titles of shows and
         // "Play" buttons on individual recommendations in a library.
         var nodes = [window]
@@ -105,10 +121,16 @@ enum NativePlayer {
             let node = nodes[index]
             index += 1
             let role = Accessibility.string(node, kAXRoleAttribute)
-            if role == "AXVideo" { return true }
+            if role == "AXVideo" {
+                return true
+            }
             if role == kAXButtonRole, let id = Accessibility.string(node, kAXIdentifierAttribute),
-               ["playPauseButton", "PlayPauseButton", "playbackPlayPauseButton"].contains(id) { return true }
-            if ["AXWebArea", "AXList", "AXTable", "AXGrid", "AXCollection", "AXScrollArea"].contains(role) { continue }
+               ["playPauseButton", "PlayPauseButton", "playbackPlayPauseButton"].contains(id) {
+                return true
+            }
+            if ["AXWebArea", "AXList", "AXTable", "AXGrid", "AXCollection", "AXScrollArea"].contains(role) {
+                continue
+            }
             nodes.append(contentsOf: Accessibility.children(node).prefix(12))
         }
         return false

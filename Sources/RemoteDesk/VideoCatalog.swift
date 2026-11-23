@@ -11,7 +11,9 @@ enum CardCatalog {
               includePattern.firstMatch(in: name, range: range) != nil else { return false }
         if let exclude,
            let excludePattern = try? NSRegularExpression(pattern: exclude),
-           excludePattern.firstMatch(in: name, range: range) != nil { return false }
+           excludePattern.firstMatch(in: name, range: range) != nil {
+            return false
+        }
         return true
     }
 

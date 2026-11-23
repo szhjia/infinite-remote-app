@@ -28,16 +28,21 @@ final class QQMusicNavigation {
         var move: @MainActor (Bool, ForegroundContext) throws -> Void
         var playSelection: @MainActor (ForegroundContext) throws -> Void
         var escape: @MainActor (ForegroundContext) throws -> Void
-        var selectionFrame: (@MainActor (Area, ForegroundContext) -> CGRect?)? = nil
+        var selectionFrame: (@MainActor (Area, ForegroundContext) -> CGRect?)?
 
-        static let system = Self(focus: QQMusicWindow.focus,
-                                 move: { up, context in
-                                     try AgentRunner.post(keyCode: UInt16(up ? kVK_UpArrow : kVK_DownArrow),
-                                                          flags: [], pid: context.pid)
-                                 },
-                                 playSelection: QQMusicWindow.playSelection,
-                                 escape: { try AgentRunner.post(AgentProfile.stop, pid: $0.pid) },
-                                 selectionFrame: QQMusicWindow.selectionFrame)
+        static let system = Self(
+            focus: QQMusicWindow.focus,
+            move: { upward, context in
+                try AgentRunner.post(
+                    keyCode: UInt16(upward ? kVK_UpArrow : kVK_DownArrow),
+                    flags: [],
+                    pid: context.pid
+                )
+            },
+            playSelection: QQMusicWindow.playSelection,
+            escape: { try AgentRunner.post(AgentProfile.stop, pid: $0.pid) },
+            selectionFrame: QQMusicWindow.selectionFrame
+        )
     }
 
     private let access: Access
@@ -54,7 +59,9 @@ final class QQMusicNavigation {
         self.monitorsUserInput = monitorsUserInput
     }
 
-    var hasSession: Bool { owner != nil }
+    var hasSession: Bool {
+        owner != nil
+    }
 
     func area(in context: ForegroundContext?) -> Area? {
         owner?.matches(context) == true ? area : nil
@@ -65,44 +72,77 @@ final class QQMusicNavigation {
         area = nil
         canReturnToTracks = false
         stopHighlight()
-        if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
+        if let inputMonitor {
+            NSEvent.removeMonitor(inputMonitor)
+        }
         inputMonitor = nil
     }
 
     func run(_ command: QQMusicCommand, in context: ForegroundContext) throws {
         guard context.bundleID == Self.bundleID else { return }
-        if owner?.matches(context) != true { reset() }
+        if owner?.matches(context) != true {
+            reset()
+        }
         let previousArea = area
         defer {
-            if previousArea != area { stopHighlight() }
+            if previousArea != area {
+                stopHighlight()
+            }
             refreshHighlight(in: context)
         }
+        try navigate(command, in: context)
+    }
+
+    private func navigate(_ command: QQMusicCommand, in context: ForegroundContext) throws {
         switch command {
         case .menu:
-            if area != nil { reset() }
-            else { try enterSidebar(in: context) }
+            if area != nil {
+                reset()
+            } else {
+                try enterSidebar(in: context)
+            }
         case .up, .down:
-            if area != nil { try access.move(command == .up, context) }
-            else if try !enter(.tracks, in: context) { try enterSidebar(in: context) }
+            try moveSelection(upward: command == .up, in: context)
         case .sidebar:
-            if area == .tracks { try enterSidebar(in: context) }
+            if area == .tracks {
+                try enterSidebar(in: context)
+            }
         case .tracks:
-            if area == .sidebar { try enterTracks(in: context) }
+            if area == .sidebar {
+                try enterTracks(in: context)
+            }
         case .playSelection:
-            if area == .sidebar { try enterTracks(in: context) }
-            else if area == .tracks {
-                stopHighlight()
-                try access.playSelection(context)
-                area = nil
-                canReturnToTracks = true
-            }
+            try playSelection(in: context)
         case .back:
-            switch area {
-            case .tracks: try enterSidebar(in: context)
-            case .sidebar: reset()
-            case nil where canReturnToTracks: try enterTracks(in: context)
-            case nil: try access.escape(context)
-            }
+            try goBack(in: context)
+        }
+    }
+
+    private func moveSelection(upward: Bool, in context: ForegroundContext) throws {
+        if area != nil {
+            try access.move(upward, context)
+        } else if try !enter(.tracks, in: context) {
+            try enterSidebar(in: context)
+        }
+    }
+
+    private func playSelection(in context: ForegroundContext) throws {
+        if area == .sidebar {
+            try enterTracks(in: context)
+        } else if area == .tracks {
+            stopHighlight()
+            try access.playSelection(context)
+            area = nil
+            canReturnToTracks = true
+        }
+    }
+
+    private func goBack(in context: ForegroundContext) throws {
+        switch area {
+        case .tracks: try enterSidebar(in: context)
+        case .sidebar: reset()
+        case nil where canReturnToTracks: try enterTracks(in: context)
+        case nil: try access.escape(context)
         }
     }
 
@@ -142,13 +182,12 @@ final class QQMusicNavigation {
         // app's actual selection, including any scrolling caused by that key.
         highlightTask = Task { [weak self] in
             for delay in [35, 65, 100] {
-                do { try await Task.sleep(for: .milliseconds(delay)) }
-                catch { return }
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
                 guard let self, !Task.isCancelled, self.area(in: context) == area else { return }
                 if let frame = selectionFrame(area, context) {
-                    self.showHighlight(at: frame)
+                    showHighlight(at: frame)
                 } else {
-                    self.highlight?.orderOut(nil)
+                    highlight?.orderOut(nil)
                 }
             }
         }
@@ -156,8 +195,12 @@ final class QQMusicNavigation {
 
     private func showHighlight(at frame: CGRect) {
         guard let primary = NSScreen.screens.first else { return }
-        let panel = highlight ?? NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                        backing: .buffered, defer: true)
+        let panel = highlight ?? NSPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
         if highlight == nil {
             panel.isReleasedWhenClosed = false
             panel.hidesOnDeactivate = false
@@ -174,15 +217,28 @@ final class QQMusicNavigation {
             panel.contentView?.layer?.cornerRadius = 6
             highlight = panel
         }
-        let screenFrame = NSRect(x: frame.minX, y: primary.frame.maxY - frame.maxY,
-                                 width: frame.width, height: frame.height)
-        if panel.frame != screenFrame { panel.setFrame(screenFrame, display: true) }
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        let screenFrame = NSRect(
+            x: frame.minX,
+            y: primary.frame.maxY - frame.maxY,
+            width: frame.width,
+            height: frame.height
+        )
+        if panel.frame != screenFrame {
+            panel.setFrame(screenFrame, display: true)
+        }
+        if !panel.isVisible {
+            panel.orderFrontRegardless()
+        }
     }
 }
 
 @MainActor
 private enum QQMusicWindow {
+    private enum RowAction: Equatable {
+        case focus(QQMusicNavigation.Area)
+        case playSelection
+    }
+
     static func selectionFrame(_ area: QQMusicNavigation.Area, in context: ForegroundContext) -> CGRect? {
         guard let (list, viewport) = list(area, in: context),
               let viewportFrame = Accessibility.frame(viewport) else { return nil }
@@ -203,12 +259,12 @@ private enum QQMusicWindow {
         let candidates: [AXUIElement]
         if area == .sidebar {
             let current = self.list(.tracks, in: context) != nil ? selected : nil
-            candidates = [current, rows.first(where: isPlaylistRow)].compactMap { $0 }.filter(isPlaylistRow)
+            candidates = [current, rows.first(where: isPlaylistRow)].compactMap(\.self).filter(isPlaylistRow)
         } else {
-            candidates = [selected].compactMap { $0 } + rows
+            candidates = [selected].compactMap(\.self) + rows
         }
-        for row in candidates {
-            if click(row, list: list, viewport: frame, in: context, double: false, sidebar: area == .sidebar) { return true }
+        for row in candidates where click(row, list: list, viewport: frame, in: context, action: .focus(area)) {
+            return true
         }
         return false
     }
@@ -216,12 +272,15 @@ private enum QQMusicWindow {
     static func playSelection(in context: ForegroundContext) throws {
         guard let (list, viewport) = list(.tracks, in: context),
               let frame = Accessibility.frame(viewport), let row = selection(in: list, rows: visibleRows(in: list)),
-              click(row, list: list, viewport: frame, in: context, double: true, sidebar: false) else {
+              click(row, list: list, viewport: frame, in: context, action: .playSelection) else {
             throw QQMusicNavigation.Failure.noSelection
         }
     }
 
-    private static func list(_ area: QQMusicNavigation.Area, in context: ForegroundContext) -> (AXUIElement, AXUIElement)? {
+    private static func list(
+        _ area: QQMusicNavigation.Area,
+        in context: ForegroundContext
+    ) -> (AXUIElement, AXUIElement)? {
         guard context.matches(.current()), let window = context.window,
               Accessibility.string(window, kAXIdentifierAttribute) == "QQMianWindow" else { return nil }
         let children = Accessibility.children(window)
@@ -234,10 +293,13 @@ private enum QQMusicWindow {
         // The native playlist table is in a panel under the main window. The
         // app's recommendations and search web views are deliberately excluded.
         let tables = children.flatMap { child -> [AXUIElement] in
-            if role(child) == kAXTableRole, namesPlaylist(child) { return [child] }
+            if role(child) == kAXTableRole, namesPlaylist(child) {
+                return [child]
+            }
             guard role(child) != "AXWebArea" else { return [] }
             let playlistPanel = namesPlaylist(child)
-            return Accessibility.children(child).filter { role($0) == kAXTableRole && (playlistPanel || namesPlaylist($0)) }
+            return Accessibility.children(child)
+                .filter { role($0) == kAXTableRole && (playlistPanel || namesPlaylist($0)) }
         }
         return tables.count == 1 ? tables.first.map { ($0, window) } : nil
     }
@@ -277,14 +339,23 @@ private enum QQMusicWindow {
     }
 
     private static func isSidebarHeading(_ row: AXUIElement) -> Bool {
-        if Accessibility.value(row, kAXDisclosingAttribute) as? Bool == true { return true }
+        if Accessibility.value(row, kAXDisclosingAttribute) as? Bool == true {
+            return true
+        }
         var actions: CFArray?
-        guard AXUIElementCopyActionNames(row, &actions) == .success, let names = actions as? [String] else { return false }
+        guard AXUIElementCopyActionNames(row, &actions) == .success,
+              let names = actions as? [String] else { return false }
         return names.contains("AXExpand") || names.contains("AXCollapse")
     }
 
-    private static func click(_ row: AXUIElement, list: AXUIElement, viewport: CGRect, in context: ForegroundContext,
-                              double: Bool, sidebar: Bool) -> Bool {
+    private static func click(
+        _ row: AXUIElement,
+        list: AXUIElement,
+        viewport: CGRect,
+        in context: ForegroundContext,
+        action: RowAction
+    ) -> Bool {
+        let sidebar = action == .focus(.sidebar)
         let cell = sidebar ? row : Accessibility.children(row).first { role($0) == kAXCellRole } ?? row
         guard let cellFrame = Accessibility.frame(cell) else { return false }
         let visible = cellFrame.intersection(viewport)
@@ -296,15 +367,21 @@ private enum QQMusicWindow {
             guard hitsContent(of: row, list: list, at: point, sidebar: sidebar) else { continue }
             guard context.matches(.current()) else { return false }
             var events: [CGEvent] = []
-            for count in 1...(double ? 2 : 1) {
+            for count in 1 ... (action == .playSelection ? 2 : 1) {
                 for type: CGEventType in [.leftMouseDown, .leftMouseUp] {
-                    guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
-                                              mouseButton: .left) else { return false }
+                    guard let event = CGEvent(
+                        mouseEventSource: nil,
+                        mouseType: type,
+                        mouseCursorPosition: point,
+                        mouseButton: .left
+                    ) else { return false }
                     event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
                     events.append(event)
                 }
             }
-            for event in events { AgentRunner.postRemoteEvent(event, pid: nil) }
+            for event in events {
+                AgentRunner.postRemoteEvent(event, pid: nil)
+            }
             return true
         }
         return false
@@ -312,13 +389,20 @@ private enum QQMusicWindow {
 
     private static func hitsContent(of row: AXUIElement, list: AXUIElement, at point: CGPoint, sidebar: Bool) -> Bool {
         var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success
-        else { return false }
-        if let hit, CFEqual(hit, list) { return true }
-        for _ in 0..<8 {
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) ==
+            .success else { return false }
+        if let hit, CFEqual(hit, list) {
+            return true
+        }
+        for _ in 0 ..< 8 {
             guard let current = hit else { return false }
-            if CFEqual(current, row) { return true }
-            if !sidebar, [kAXButtonRole, "AXLink", kAXCheckBoxRole, kAXTextFieldRole].contains(role(current)) { return false }
+            if CFEqual(current, row) {
+                return true
+            }
+            if !sidebar,
+               [kAXButtonRole, "AXLink", kAXCheckBoxRole, kAXTextFieldRole].contains(role(current)) {
+                return false
+            }
             hit = Accessibility.element(current, kAXParentAttribute)
         }
         return false

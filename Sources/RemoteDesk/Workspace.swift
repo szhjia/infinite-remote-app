@@ -24,14 +24,20 @@ struct Workspace: View {
     @FocusState private var sidebarFocus: WorkspaceSidebar.SidebarItem?
 
     private var sidebarSelection: WorkspaceSidebar.SidebarItem {
-        if page == .library { return .library }
+        if page == .library {
+            return .library
+        }
         return model.hasRemote ? .remote(model.remoteDefinition.id) : .setup
     }
 
-    init(model: RemoteModel, library: ResourceLibrary, page: Binding<Page>,
-         showSettings: @escaping (AppSettingsPane?) -> Void,
-         layout: WorkspaceLayout = .defaults,
-         firstKeyToConfigure: Binding<String?> = .constant(nil)) {
+    init(
+        model: RemoteModel,
+        library: ResourceLibrary,
+        page: Binding<Page>,
+        showSettings: @escaping (AppSettingsPane?) -> Void,
+        layout: WorkspaceLayout = .defaults,
+        firstKeyToConfigure: Binding<String?> = .constant(nil)
+    ) {
         self.model = model
         self.library = library
         self.layout = layout
@@ -39,12 +45,15 @@ struct Workspace: View {
         _firstKeyToConfigure = firstKeyToConfigure
         self.showSettings = showSettings
     }
+
     @State private var sheet: SettingsSheet?
     @State private var pendingProfile: AgentProfile?
     @State private var pendingApp: AppTarget?
     @State private var appAfterSave: AppTarget?
     @State private var profileName = ""
     @State private var approveImportDiscard = false
+    @State private var showsNavigation = false
+    @State private var showsDeviceGuide = false
     // Keep the active edit context when the resource library temporarily replaces the device page.
     @State private var guideSelection: DeviceGuideTarget?
     @State private var shortcutPicker: KeyMappingEditor.SystemShortcutPicker?
@@ -66,60 +75,96 @@ struct Workspace: View {
     private let accent = Color.accentColor
 
     var body: some View {
-        HStack(spacing: 0) {
-            WorkspaceSidebar(remotes: model.installedModels, hasRemote: model.hasRemote,
-                             selectedModelID: model.remoteDefinition.id, blocksModelSwitch: model.hasConfigurationChanges,
-                             selection: sidebarSelection, focus: $sidebarFocus, onNavigate: navigate,
-                             onSelectRemote: openWorkspace, onShowSettings: { showSettings(nil) })
-                .frame(width: layout.sidebarWidth)
-            Divider().frame(width: WorkspaceLayout.dividerWidth).ignoresSafeArea(edges: .top)
-            VStack(spacing: 0) {
-                Divider()
-                if page == .library {
-                    ResourceLibraryView(model: model, library: library, openWorkspace: openWorkspace)
-                } else if model.hasRemote {
-                    DeviceWorkspace(model: model, layout: layout, guideSelection: $guideSelection, shortcutPicker: $shortcutPicker,
-                                    firstKeyToConfigure: $firstKeyToConfigure,
-                                    showPermissions: { showSettings(.permissions) },
-                                    onSelectApp: editApp, onAddApp: chooseApp, onEditorCommand: handleEditorCommand)
-                } else {
-                    emptyWorkspace
+        GeometryReader { geometry in
+            let columns = layout.columns(for: geometry.size.width)
+            HStack(spacing: 0) {
+                if columns.showsSidebar {
+                    sidebar.frame(width: layout.sidebarWidth)
+                    Divider().frame(width: WorkspaceLayout.dividerWidth).ignoresSafeArea(edges: .top)
+                }
+                VStack(spacing: 0) {
+                    Divider()
+                    if !columns.showsSidebar {
+                        compactNavigation(columns: columns)
+                        Divider()
+                    }
+                    if page == .library {
+                        ResourceLibraryView(model: model, library: library, openWorkspace: openWorkspace)
+                    } else if model.hasRemote {
+                        DeviceWorkspace(
+                            model: model,
+                            layout: layout,
+                            availableSize: geometry.size,
+                            columns: columns,
+                            showsDeviceGuide: $showsDeviceGuide,
+                            guideSelection: $guideSelection,
+                            shortcutPicker: $shortcutPicker,
+                            firstKeyToConfigure: $firstKeyToConfigure,
+                            showPermissions: { showSettings(.permissions) },
+                            onSelectApp: editApp,
+                            onAddApp: chooseApp,
+                            onEditorCommand: handleEditorCommand
+                        )
+                    } else {
+                        emptyWorkspace
+                    }
+                }
+            }
+            .onChange(of: columns) { _, columns in
+                if columns.showsSidebar {
+                    showsNavigation = false
+                }
+                if columns.showsDevice {
+                    showsDeviceGuide = false
                 }
             }
         }
-        .frame(minWidth: layout.minimumWidth)
+        .frame(minWidth: layout.minimumSize.width)
         .background(Color(nsColor: .windowBackgroundColor), ignoresSafeAreaEdges: .top)
         .onDisappear { model.cancelLearning() }
         .onChange(of: sidebarFocus) { _, focus in
             // Let the workbench open with window-level focus instead of a highlighted row.
-            guard focus != nil,
+            guard focus != nil, !showsNavigation,
                   Self.focusWasAssignedAutomatically(currentEventType: NSApp.currentEvent?.type) else { return }
             sidebarFocus = nil
         }
         .onChange(of: model.remoteDefinition.id) { _, _ in guideSelection = nil }
         .onChange(of: model.editingApp.bundleID) { _, _ in shortcutPicker = nil }
         .onChange(of: model.requestedPermission) { _, permission in
-            if let permission, sheet == nil { sheet = .permission(permission) }
+            if let permission, sheet == nil {
+                sheet = .permission(permission)
+            }
         }
         .onChange(of: model.isEnabled) { _, enabled in
-            if enabled && !model.canListen && sheet == nil { sheet = .permission(.inputMonitoring) }
+            if enabled, !model.canListen, sheet == nil {
+                sheet = .permission(.inputMonitoring)
+            }
         }
         .sheet(item: $sheet, onDismiss: {
-            if let permission = model.requestedPermission { sheet = .permission(permission) }
-        }) { presentedSheet in
+            if let permission = model.requestedPermission {
+                sheet = .permission(permission)
+            }
+        }, content: { presentedSheet in
             switch presentedSheet {
             case let .permission(kind):
-                PermissionStepView(kind: kind, model: model) { model.requestedPermission = nil; sheet = nil }
-                    .frame(width: 430)
-                    .onDisappear { model.requestedPermission = nil }
+                PermissionStepView(kind: kind, model: model) {
+                    model.requestedPermission = nil
+                    sheet = nil
+                }
+                .frame(width: 430)
+                .onDisappear { model.requestedPermission = nil }
             case .profiles: profilesSheet
             case .name: nameSheet(archive: nil)
             case let .imported(archive): nameSheet(archive: archive)
             case let .shortcut(slot, provider): shortcutSheet(slot: slot, provider: provider)
             }
-        }
+        })
         .alert(L10n.tr("要切换编辑的应用吗？"), isPresented: Binding(
-            get: { pendingApp != nil }, set: { if !$0 { pendingApp = nil } }
+            get: { pendingApp != nil }, set: {
+                if !$0 {
+                    pendingApp = nil
+                }
+            }
         ), presenting: pendingApp) { app in
             Button(L10n.tr("保存并切换")) {
                 if model.needsProfileName {
@@ -138,7 +183,51 @@ struct Workspace: View {
         }
     }
 
+    private var sidebar: some View {
+        WorkspaceSidebar(
+            remotes: model.installedModels,
+            hasRemote: model.hasRemote,
+            selectedModelID: model.remoteDefinition.id,
+            blocksModelSwitch: model.hasConfigurationChanges,
+            selection: sidebarSelection,
+            focus: $sidebarFocus,
+            onNavigate: navigate,
+            onSelectRemote: openWorkspace,
+            onShowSettings: {
+                showsNavigation = false
+                showSettings(nil)
+            }
+        )
+    }
+
+    private func compactNavigation(columns: WorkspaceLayout.Columns) -> some View {
+        let title = page == .remote && model.hasRemote ? model.remoteDefinition.manifest.name : page.title
+        return HStack {
+            Button { showsNavigation.toggle() } label: {
+                Label(title, systemImage: "sidebar.left")
+                    .lineLimit(1)
+            }
+            .accessibilityLabel(L10n.tr("工作台导航"))
+            .accessibilityValue(title)
+            .accessibilityIdentifier("workspace.navigation")
+            .help(L10n.tr("工作台导航"))
+            .popover(isPresented: $showsNavigation, arrowEdge: .bottom) {
+                sidebar.frame(width: max(200, min(layout.sidebarWidth, 320)), height: 350)
+            }
+            Spacer()
+            if !columns.showsDevice, page == .remote, model.hasRemote {
+                Button { showsDeviceGuide = true } label: {
+                    Label(L10n.tr("查看机身图"), systemImage: "appletvremote.gen4")
+                }
+                .accessibilityIdentifier("workspace.deviceGuide")
+            }
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 7)
+    }
+
     private func navigate(to destination: Page) {
+        showsNavigation = false
         page = destination
         if sidebarFocus != nil {
             sidebarFocus = sidebarSelection
@@ -149,7 +238,7 @@ struct Workspace: View {
     /// becomes key. That assignment arrives while an AppKit-defined event is handled, unlike a
     /// user's Tab, arrow, or pointer action, so only focus changes outside those events are
     /// treated as the automatic initial focus that must not draw a focus ring on open.
-    static func focusWasAssignedAutomatically(currentEventType: NSEvent.EventType?) -> Bool {
+    nonisolated static func focusWasAssignedAutomatically(currentEventType: NSEvent.EventType?) -> Bool {
         guard let currentEventType else { return true }
         switch currentEventType {
         case .keyDown, .keyUp, .flagsChanged,
@@ -162,8 +251,12 @@ struct Workspace: View {
     }
 
     private func openWorkspace(_ id: String) {
-        if model.remoteDefinition.id != id { model.previewModel(id) }
-        if model.remoteDefinition.id == id { navigate(to: .remote) }
+        if model.remoteDefinition.id != id {
+            model.previewModel(id)
+        }
+        if model.remoteDefinition.id == id {
+            navigate(to: .remote)
+        }
     }
 
     private var emptyWorkspace: some View {
@@ -179,8 +272,11 @@ struct Workspace: View {
 
     private func editApp(_ app: AppTarget) {
         guard app.bundleID != model.editingApp.bundleID else { return }
-        if model.hasConfigurationChanges { pendingApp = app }
-        else { model.addApp(app) }
+        if model.hasConfigurationChanges {
+            pendingApp = app
+        } else {
+            model.addApp(app)
+        }
     }
 
     private func chooseApp() {
@@ -194,7 +290,9 @@ struct Workspace: View {
     private func handleEditorCommand(_ command: KeyMappingEditor.Command) {
         switch command {
         case .showProfiles: sheet = .profiles
-        case .saveProfile: saveProfile()
+        case .saveProfile:
+            guard page == .remote, sheet == nil, !showsNavigation, !showsDeviceGuide, pendingApp == nil else { return }
+            saveProfile()
         case .exportProfile: exportProfile()
         case .importProfile: importProfile()
         case let .recordShortcut(slot, provider): sheet = .shortcut(slot: slot, provider: provider)
@@ -209,15 +307,20 @@ struct Workspace: View {
             model.saveConfigurationChanges()
         }
     }
+}
 
+private extension Workspace {
     private var profilesSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.tr("配置列表")).font(.headline)
             List(model.profiles) { profile in
                 let active = model.profile?.id == profile.id
                 Button {
-                    if model.hasConfigurationChanges { pendingProfile = profile }
-                    else { selectProfile(profile) }
+                    if model.hasConfigurationChanges {
+                        pendingProfile = profile
+                    } else {
+                        selectProfile(profile)
+                    }
                 } label: {
                     HStack {
                         Text(profile.name).lineLimit(1)
@@ -225,7 +328,9 @@ struct Workspace: View {
                         if profile.id == AgentProfile.defaults.id || model.isCodexPreset(profile) {
                             Text(L10n.tr("只读")).foregroundStyle(.secondary)
                         }
-                        if active { Text(L10n.tr("当前使用")).foregroundStyle(accent) }
+                        if active {
+                            Text(L10n.tr("当前使用")).foregroundStyle(accent)
+                        }
                     }
                     .contentShape(Rectangle())
                 }
@@ -233,7 +338,9 @@ struct Workspace: View {
                 .disabled(active)
             }
             .listStyle(.bordered)
-            if let storageError = model.storageError { Text(storageError).foregroundStyle(.red) }
+            if let storageError = model.storageError {
+                Text(storageError).foregroundStyle(.red)
+            }
             Button(L10n.tr("关闭")) { sheet = nil }.keyboardShortcut(.cancelAction)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
@@ -241,7 +348,11 @@ struct Workspace: View {
         .frame(width: 380, height: 300)
         .alert(L10n.tr("要切换配置吗？"), isPresented: Binding(
             get: { pendingProfile != nil },
-            set: { if !$0 { pendingProfile = nil } }
+            set: {
+                if !$0 {
+                    pendingProfile = nil
+                }
+            }
         ), presenting: pendingProfile) { profile in
             Button(L10n.tr("取消"), role: .cancel) {}
             Button(L10n.tr("放弃更改并切换"), role: .destructive) { selectProfile(profile, discardingDraft: true) }
@@ -251,7 +362,9 @@ struct Workspace: View {
     }
 
     private func selectProfile(_ profile: AgentProfile, discardingDraft: Bool = false) {
-        if model.selectProfile(profile.id, discardingDraft: discardingDraft) { sheet = nil }
+        if model.selectProfile(profile.id, discardingDraft: discardingDraft) {
+            sheet = nil
+        }
     }
 
     private func nameSheet(archive: ProfileArchive?) -> some View {
@@ -262,22 +375,28 @@ struct Workspace: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             TextField(L10n.tr("配置名称"), text: $profileName)
-            if archive != nil && model.hasConfigurationChanges {
+            if archive != nil, model.hasConfigurationChanges {
                 Toggle(L10n.tr("放弃当前未保存的更改"), isOn: $approveImportDiscard)
             }
-            if let error = model.storageError ?? model.error { Text(error).font(.caption).foregroundStyle(.red) }
+            if let error = model.storageError ?? model.error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
             HStack {
                 Spacer()
-                Button(L10n.tr("取消")) { appAfterSave = nil; sheet = nil }.keyboardShortcut(.cancelAction)
+                Button(L10n.tr("取消")) {
+                    appAfterSave = nil
+                    sheet = nil
+                }.keyboardShortcut(.cancelAction)
                 Button(L10n.tr("保存配置")) {
-                    let saved: Bool
-                    if let archive {
-                        saved = model.importProfile(archive, as: profileName, discardingDraft: approveImportDiscard)
+                    let saved: Bool = if let archive {
+                        model.importProfile(archive, as: profileName, discardingDraft: approveImportDiscard)
                     } else {
-                        saved = model.saveConfigurationChanges(as: profileName)
+                        model.saveConfigurationChanges(as: profileName)
                     }
                     if saved {
-                        if let appAfterSave { model.addApp(appAfterSave) }
+                        if let appAfterSave {
+                            model.addApp(appAfterSave)
+                        }
                         appAfterSave = nil
                         sheet = nil
                     }
@@ -293,7 +412,7 @@ struct Workspace: View {
 
     @ViewBuilder
     private func shortcutSheet(slot: String?, provider: VoiceProvider?) -> some View {
-        if slot == nil && provider == .macOS {
+        if slot == nil, provider == .macOS {
             MacDictationSetup(model: model) { sheet = nil }
         } else if let slot {
             let currentShortcut: RemoteCore.KeyboardShortcut? = switch model.editableActions[slot] {
@@ -312,7 +431,8 @@ struct Workspace: View {
                 save: { shortcut in
                     model.setAction(provider.map { .voiceShortcut($0, shortcut) } ?? .shortcut(shortcut), for: slot)
                     sheet = nil
-                })
+                }
+            )
         }
     }
 
@@ -322,8 +442,10 @@ struct Workspace: View {
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "\(profile.name.replacingOccurrences(of: "/", with: "-")).json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try ProfileArchive(profile).write(to: url) }
-        catch { model.reportError(L10n.format("配置导出失败：%@", String(describing: error.localizedDescription))) }
+        do { try ProfileArchive(profile).write(to: url) } catch { model.reportError(L10n.format(
+            "配置导出失败：%@",
+            String(describing: error.localizedDescription)
+        )) }
     }
 
     private func importProfile() {

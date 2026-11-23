@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 @testable import RemoteDesk
+import Testing
 
 struct LocalizationTests {
     @Test func languageSelectionUsesSupportedSystemPreferencesAndEnglishFallback() {
@@ -22,12 +22,12 @@ struct LocalizationTests {
     }
 
     @Test func dynamicMessagesKeepValuesAndUseSelectedLanguage() {
-        let en = Locale(identifier: "en")
-        let zh = Locale(identifier: "zh-Hans")
-        #expect(L10n.format("已选 %@ / %@", locale: en, "2", "8") == "Selected 2 / 8")
-        #expect(L10n.format("已选 %@ / %@", locale: zh, "2", "8") == "已选 2 / 8")
-        #expect(L10n.format("无法打开%@：%@", locale: en, "50% 音乐", "Error") == "Could not open 50% 音乐: Error")
-        #expect(L10n.format("%@ · 定位", locale: zh, "电源") == "电源 · 定位")
+        let english = Locale(identifier: "en")
+        let chinese = Locale(identifier: "zh-Hans")
+        #expect(L10n.format("已选 %@ / %@", locale: english, "2", "8") == "Selected 2 / 8")
+        #expect(L10n.format("已选 %@ / %@", locale: chinese, "2", "8") == "已选 2 / 8")
+        #expect(L10n.format("无法打开%@：%@", locale: english, "50% 音乐", "Error") == "Could not open 50% 音乐: Error")
+        #expect(L10n.format("%@ · 定位", locale: chinese, "电源") == "电源 · 定位")
     }
 
     @Test func translationTablesHaveCompleteParityAndEnglishText() throws {
@@ -42,11 +42,12 @@ struct LocalizationTests {
         #expect(Set(english.keys) == Set(chinese.keys))
         for (key, value) in english {
             #expect(!value.isEmpty)
-            #expect(!value.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) })
+            #expect(!value.unicodeScalars.contains { (0x3400 ... 0x9FFF).contains($0.value) })
             #expect(value.components(separatedBy: "%@").count == key.components(separatedBy: "%@").count)
         }
         #expect(L10n.tr("添加你的第一个遥控器", locale: Locale(identifier: "en")) == "Add Your First Remote")
-        #expect(L10n.tr("资源包校验失败，请刷新订阅源后重试。", locale: Locale(identifier: "en")) == "Package verification failed. Refresh the subscription source and try again.")
+        #expect(L10n
+            .tr("资源包校验失败，请刷新订阅源后重试。", locale: Locale(identifier: "en")) ==
+            "Package verification failed. Refresh the subscription source and try again.")
     }
-
 }

@@ -10,7 +10,7 @@ enum Accessibility {
 
     static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         guard let value = value(element, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
+        return unsafeDowncast(value, to: AXUIElement.self)
     }
 
     static func children(_ element: AXUIElement) -> [AXUIElement] {
@@ -34,9 +34,10 @@ enum Accessibility {
     }
 
     static func frame(_ element: AXUIElement) -> CGRect? {
-        func read<T>(_ attribute: String, type: AXValueType, into output: inout T) -> Bool {
+        func read(_ attribute: String, type: AXValueType, into output: inout some Any) -> Bool {
             guard let raw = value(element, attribute), CFGetTypeID(raw) == AXValueGetTypeID() else { return false }
-            return withUnsafeMutablePointer(to: &output) { AXValueGetValue(raw as! AXValue, type, $0) }
+            let geometry = unsafeDowncast(raw, to: AXValue.self)
+            return withUnsafeMutablePointer(to: &output) { AXValueGetValue(geometry, type, $0) }
         }
         var point = CGPoint.zero
         var size = CGSize.zero

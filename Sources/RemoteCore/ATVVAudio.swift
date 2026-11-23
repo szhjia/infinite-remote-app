@@ -42,12 +42,17 @@ public struct ATVVAudio: Sendable {
     private mutating func sample(_ nibble: Int) -> Int16 {
         let step = Self.steps[index]
         var delta = step >> 3
-        if nibble & 4 != 0 { delta += step }
-        if nibble & 2 != 0 { delta += step >> 1 }
-        if nibble & 1 != 0 { delta += step >> 2 }
+        if nibble & 4 != 0 {
+            delta += step
+        }
+        if nibble & 2 != 0 {
+            delta += step >> 1
+        }
+        if nibble & 1 != 0 {
+            delta += step >> 2
+        }
         predictor = min(32767, max(-32768, predictor + (nibble & 8 == 0 ? delta : -delta)))
         index = min(88, max(0, index + Self.indexChange[nibble & 7]))
         return Int16(predictor)
     }
-
 }

@@ -3,7 +3,9 @@ import ApplicationServices
 import RemoteCore
 
 extension CodexConversationCommand {
-    var scrollsReply: Bool { self == .scrollUp || self == .scrollDown }
+    var scrollsReply: Bool {
+        self == .scrollUp || self == .scrollDown
+    }
 
     var title: String {
         switch self {
@@ -34,7 +36,9 @@ final class CodexDraftConfirmation {
     private var stage: Stage?
     private var session: (any CodexConversationSession)?
 
-    var active: Bool { session != nil }
+    var active: Bool {
+        session != nil
+    }
 
     @discardableResult
     func begin(_ session: any CodexConversationSession) -> Bool {
@@ -46,7 +50,10 @@ final class CodexDraftConfirmation {
     }
 
     func sample() {
-        guard let session, let stage, let state = session.observe() else { cancel(); return }
+        guard let session, let stage, let state = session.observe() else {
+            cancel()
+            return
+        }
         switch (stage, state) {
         case (.holding, .empty), (.holding, .starting), (.recording, .recording),
              (.released, .recording), (.transcribing, .transcribing):
@@ -60,7 +67,10 @@ final class CodexDraftConfirmation {
     }
 
     func release() {
-        guard case .recording = stage else { cancel(); return }
+        guard case .recording = stage else {
+            cancel()
+            return
+        }
         stage = .released
         sample()
     }
@@ -83,19 +93,26 @@ final class CodexDraftConfirmation {
 enum CodexConversationControl {
     struct Access {
         var session: @MainActor (ForegroundContext) -> (any CodexConversationSession)?
-        // The returned operation is bound to the original transcript, even across repeated presses.
+        /// The returned operation is bound to the original transcript, even across repeated presses.
         var scroll: @MainActor (ForegroundContext, CodexConversationCommand) -> (() -> Bool)?
 
         static let system = Self(session: { AXSession(context: $0) }, scroll: { context, command in
             guard let surface = Surface(context), let transcript = surface.transcript() else { return nil }
-            return { surface.scroll(transcript, up: command == .scrollUp) }
+            return { surface.scroll(transcript, upward: command == .scrollUp) }
         })
     }
 
     private static let dictate = ["Dictate", "听写", "聽寫"]
     private static let starting = ["Starting dictation; click to cancel", "正在启动听写；点击可取消", "Preparing dictation"]
     private static let recording = ["Stop dictation", "停止听写", "停止聽寫"]
-    private static let transcribing = ["Cancel transcription", "取消转录", "取消轉錄", "Finishing dictation", "正在完成听写", "正在完成聽寫"]
+    private static let transcribing = [
+        "Cancel transcription",
+        "取消转录",
+        "取消轉錄",
+        "Finishing dictation",
+        "正在完成听写",
+        "正在完成聽寫"
+    ]
     private static let sendNames = ["Send", "Send message", "Send prompt", "发送", "发送消息", "傳送", "傳送訊息"]
     private static let transcriptNames = ["Conversation", "对话", "對話"]
     private static let approvalNames = [
@@ -113,7 +130,10 @@ enum CodexConversationControl {
         let subrole: String?
         let names: [String]
 
-        func named(_ values: [String]) -> Bool { names.contains { values.contains($0) } }
+        func named(_ values: [String]) -> Bool {
+            names.contains { values.contains($0) }
+        }
+
         var obstructsComposer: Bool {
             let blockers = ["AXDialog", "AXAlertDialog", "AXSystemDialog", "AXSheet", "AXMenu", "AXPopover"]
             return blockers.contains(role) || subrole.map(blockers.contains) == true
@@ -137,7 +157,9 @@ enum CodexConversationControl {
                 ? Accessibility.string(element, kAXSubroleAttribute) : nil
             result.append(Node(element: element, role: role, subrole: subrole, names: names))
             if [kAXStaticTextRole, kAXButtonRole, kAXRadioButtonRole, kAXTextFieldRole, kAXTextAreaRole,
-                kAXImageRole].contains(role) || skipWebAreas && role == "AXWebArea" { continue }
+                kAXImageRole].contains(role) || skipWebAreas && role == "AXWebArea" {
+                continue
+            }
             var children: CFTypeRef?
             switch AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children) {
             case .success:
@@ -156,18 +178,9 @@ enum CodexConversationControl {
     }
 
     private static func frame(_ element: AXUIElement) -> CGRect? {
-        func geometry(_ attribute: String) -> AXValue? {
-            guard let value = Accessibility.value(element, attribute), CFGetTypeID(value) == AXValueGetTypeID()
-            else { return nil }
-            return (value as! AXValue)
-        }
-        var point = CGPoint.zero
-        var size = CGSize.zero
-        guard let position = geometry(kAXPositionAttribute), AXValueGetValue(position, .cgPoint, &point),
-              let dimensions = geometry(kAXSizeAttribute), AXValueGetValue(dimensions, .cgSize, &size),
-              [point.x, point.y, size.width, size.height].allSatisfy(\.isFinite),
-              size.width > 0, size.height > 0 else { return nil }
-        return CGRect(origin: point, size: size)
+        guard let frame = Accessibility.frame(element),
+              [frame.origin.x, frame.origin.y, frame.width, frame.height].allSatisfy(\.isFinite) else { return nil }
+        return frame
     }
 
     @MainActor
@@ -182,7 +195,10 @@ enum CodexConversationControl {
             guard AXIsProcessTrusted(), context.bundleID == AppTarget.chatGPT.bundleID,
                   let window = context.window, context.matches(.current()),
                   let tree = nodes(in: window, skipWebAreas: true),
-                  let area = unique(tree, where: { $0.role == "AXWebArea" && CodexDictationSession.codexRoute($0.element) != nil }),
+                  let area = unique(
+                      tree,
+                      where: { $0.role == "AXWebArea" && CodexDictationSession.codexRoute($0.element) != nil }
+                  ),
                   let route = CodexDictationSession.codexRoute(area) else { return nil }
             self.context = context
             self.window = window
@@ -206,13 +222,14 @@ enum CodexConversationControl {
         }
 
         func transcript() -> AXUIElement? {
-            guard unobstructed(), let tree = nodes(in: webArea), !tree.contains(where: \.obstructsComposer) else { return nil }
+            guard unobstructed(), let tree = nodes(in: webArea),
+                  !tree.contains(where: \.obstructsComposer) else { return nil }
             return unique(tree) {
                 [kAXGroupRole, kAXScrollAreaRole].contains($0.role) && $0.named(transcriptNames)
             }
         }
 
-        func scroll(_ transcript: AXUIElement, up: Bool) -> Bool {
+        func scroll(_ transcript: AXUIElement, upward: Bool) -> Bool {
             guard unobstructed(), CGPreflightPostEventAccess(),
                   let rect = frame(transcript), let windowRect = frame(window) else { return false }
             let visible = rect.intersection(windowRect)
@@ -222,8 +239,14 @@ enum CodexConversationControl {
             var hit: AXUIElement?
             guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success,
                   let hit, Self.belongs(hit, to: transcript),
-                  let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                      wheel1: Int32(min(visible.height / 3, 1000)) * (up ? 1 : -1), wheel2: 0, wheel3: 0),
+                  let event = CGEvent(
+                      scrollWheelEvent2Source: nil,
+                      units: .pixel,
+                      wheelCount: 1,
+                      wheel1: Int32(min(visible.height / 3, 1000)) * (upward ? 1 : -1),
+                      wheel2: 0,
+                      wheel3: 0
+                  ),
                   isCurrent() else { return false }
             event.location = point
             AgentRunner.postRemoteEvent(event, pid: context.pid)
@@ -232,9 +255,11 @@ enum CodexConversationControl {
 
         private static func belongs(_ hit: AXUIElement, to transcript: AXUIElement) -> Bool {
             var current: AXUIElement? = hit
-            for _ in 0..<32 {
+            for _ in 0 ..< 32 {
                 guard let node = current else { return false }
-                if CFEqual(node, transcript) { return true }
+                if CFEqual(node, transcript) {
+                    return true
+                }
                 if let role = Accessibility.string(node, kAXRoleAttribute),
                    [kAXTextAreaRole, kAXTextFieldRole, kAXButtonRole, kAXScrollAreaRole, "AXWebArea"].contains(role) {
                     return false
@@ -253,7 +278,9 @@ enum CodexConversationControl {
         init?(context: ForegroundContext) {
             guard let surface = Surface(context), let tree = nodes(in: surface.webArea),
                   let editor = Self.composer(tree),
-                  let sendControl = unique(tree, where: { $0.role == kAXButtonRole && $0.named(sendNames) }) else { return nil }
+                  let sendControl = unique(tree, where: { $0.role == kAXButtonRole && $0.named(sendNames) }) else {
+                return nil
+            }
             self.surface = surface
             self.editor = editor
             self.sendControl = sendControl
@@ -277,20 +304,27 @@ enum CodexConversationControl {
             }
             guard matches.count == 1, let (mic, state) = matches.first else { return nil }
             let empty = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            if state != .empty { return empty ? (state, nil) : nil }
+            if state != .empty {
+                return empty ? (state, nil) : nil
+            }
             guard let button = unique(controls, where: { $0.named(sendNames) }), CFEqual(button, sendControl),
                   let enabled = Accessibility.value(button, kAXEnabledAttribute) as? Bool,
                   Accessibility.canPress(mic) else { return nil }
-            if empty && !enabled { return (.empty, nil) }
+            if empty, !enabled {
+                return (.empty, nil)
+            }
             guard !empty, enabled, Accessibility.canPress(button) else { return nil }
             return (.ready(value), button)
         }
 
-        func observe() -> CodexDraftObservation? { read()?.0 }
+        func observe() -> CodexDraftObservation? {
+            read()?.0
+        }
 
         func send(_ transcript: String) -> Bool {
             guard let (state, button) = read(), state == .ready(transcript), let button,
-                  Accessibility.string(editor, kAXValueAttribute) == transcript, surface.isCurrent() else { return false }
+                  Accessibility.string(editor, kAXValueAttribute) == transcript,
+                  surface.isCurrent() else { return false }
             return Accessibility.press(button)
         }
     }

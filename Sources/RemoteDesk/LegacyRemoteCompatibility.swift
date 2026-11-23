@@ -1,7 +1,7 @@
 import Foundation
 import RemoteCore
 
-// All device-specific package v1 adaptation stays at this input boundary.
+/// All device-specific package v1 adaptation stays at this input boundary.
 enum LegacyRemoteCompatibility {
     static func defaults(id: String, declared: [String: AgentAction]?) -> [String: AgentAction] {
         declared ?? (id == RemoteDefinition.xiaomiID ? AgentProfile.defaults.actions : [:])
@@ -13,8 +13,12 @@ enum LegacyRemoteCompatibility {
 
     static func behavior(id: String, declared: RemoteBehavior?) -> RemoteBehavior {
         declared ?? (id == RemoteDefinition.xiaomiID
-            ? RemoteBehavior(coalescedKeys: ["home", "tv", "menu"], deferredKeys: ["power"],
-                             nativeDictationKeys: ["voice"], consumesContextMenu: true)
+            ? RemoteBehavior(
+                coalescedKeys: ["home", "tv", "menu"],
+                deferredKeys: ["power"],
+                nativeDictationKeys: ["voice"],
+                consumesContextMenu: true
+            )
             : .empty)
     }
 }

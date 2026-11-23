@@ -31,7 +31,8 @@ struct AppRail: View {
                                 if let url {
                                     Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().scaledToFit()
                                 } else {
-                                    Image(systemName: "app.dashed").resizable().scaledToFit().foregroundStyle(.secondary)
+                                    Image(systemName: "app.dashed").resizable().scaledToFit()
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                             .overlay(alignment: .topTrailing) {
@@ -79,7 +80,7 @@ struct AppRail: View {
         }
     }
 
-    private func tile<Icon: View>(title: String, isHighlighted: Bool, @ViewBuilder icon: () -> Icon) -> some View {
+    private func tile(title: String, isHighlighted: Bool, @ViewBuilder icon: () -> some View) -> some View {
         VStack(spacing: 2) {
             icon()
                 .frame(width: Self.iconSize, height: Self.iconSize)

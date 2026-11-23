@@ -10,7 +10,10 @@ func displayToggleRestoresBrightnessFirstAndRetriesAnUnreachableDisplay() async 
     let toggle = DisplayToggle(hardware: .init(
         hasBuiltIn: { true },
         readBrightness: { brightness },
-        writeBrightness: { brightness = $0; return true },
+        writeBrightness: {
+            brightness = $0
+            return true
+        },
         externalDisplays: {
             [.init(readPower: { power }, writePower: { value in
                 writes.append(value)
@@ -45,9 +48,15 @@ func ignoredPowerOffReportsFailureAndLeavesRestoreAvailable() async throws {
     let toggle = DisplayToggle(hardware: .init(
         hasBuiltIn: { true },
         readBrightness: { brightness },
-        writeBrightness: { brightness = $0; return true },
+        writeBrightness: {
+            brightness = $0
+            return true
+        },
         externalDisplays: {
-            [.init(readPower: { 1 }, writePower: { writes.append($0); return true })]
+            [.init(readPower: { 1 }, writePower: {
+                writes.append($0)
+                return true
+            })]
         }
     ))
 

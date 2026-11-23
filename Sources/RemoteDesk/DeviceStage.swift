@@ -39,7 +39,7 @@ struct DeviceStage: View {
             DeviceArtworkGuide(model: model, selection: $selection, locateKey: onLocateKey)
                 .frame(maxHeight: 475)
             VStack(spacing: 6) {
-                if model.devicesForSelectedModel.count > 1 && model.readiness != .chooseDevice {
+                if model.devicesForSelectedModel.count > 1, model.readiness != .chooseDevice {
                     SetupDevicePicker(model: model)
                 }
                 if !model.selectedAmbiguousDevices.isEmpty {
@@ -57,7 +57,7 @@ struct DeviceStage: View {
                     .buttonStyle(.link)
                     .font(.caption)
                     .popover(isPresented: $showsCapabilities) {
-                        DeviceCapabilityDetails(capabilities: model.remoteDefinition.manifest.capabilities)
+                        DeviceCapabilityDetails(capabilities: model.deviceCapabilities)
                     }
             }
             Spacer(minLength: 0)
@@ -66,7 +66,9 @@ struct DeviceStage: View {
     }
 
     private var showsFooter: Bool {
-        if model.supportsRemoteMicrophone { return true }
+        if model.supportsRemoteMicrophone {
+            return true
+        }
         switch model.readiness {
         case .noModel, .needsInputMonitoring, .diagnosing: return false
         default: return true

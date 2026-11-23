@@ -9,15 +9,17 @@ final class MediaSettings {
     struct Candidate: Identifiable, Codable, Equatable {
         let id: String
         let name: String
-        var path: String? = nil
-        var webURL: URL? = nil
+        var path: String?
+        var webURL: URL?
     }
 
     struct LaunchItem: Identifiable {
         let candidate: Candidate
         let url: URL
         let icon: NSImage
-        var id: String { candidate.id }
+        var id: String {
+            candidate.id
+        }
     }
 
     static let builtIn: [Candidate] = ([
@@ -44,7 +46,12 @@ final class MediaSettings {
     private static let selectionKey = "RemoteDesk.mediaSelection"
     private static let customKey = "RemoteDesk.mediaCustomApps"
     private static let orderKey = "RemoteDesk.mediaCandidateOrder"
-    private static let defaultIDs = ["com.tencent.QQMusicMac", BuiltinAppMapping.youkuBundleID, "com.iqiyi.player", "com.tencent.tenvideo"]
+    private static let defaultIDs = [
+        "com.tencent.QQMusicMac",
+        BuiltinAppMapping.youkuBundleID,
+        "com.iqiyi.player",
+        "com.tencent.tenvideo"
+    ]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -92,8 +99,12 @@ final class MediaSettings {
         var insertion = slot
         if let source = available.firstIndex(of: id) {
             available.remove(at: source)
-            if source < insertion { insertion -= 1 }
-            if source == insertion { return }
+            if source < insertion {
+                insertion -= 1
+            }
+            if source == insertion {
+                return
+            }
         }
         var updated = order.filter { $0 != id }
         let anchor = available.indices.contains(insertion) ? available[insertion] : nil
@@ -108,7 +119,7 @@ final class MediaSettings {
     func selection() -> [LaunchItem] {
         selectedIDs.compactMap { id in
             candidates.first(where: { $0.id == id }).flatMap(resolve)
-        }.prefix(MediaGrid.limit).map { $0 }
+        }.prefix(MediaGrid.limit).map(\.self)
     }
 
     func save(ids: [String], custom: [Candidate]) {
@@ -128,7 +139,9 @@ final class MediaSettings {
             return false
         }
         ids.insert(id, at: min(max(index, 0), ids.count))
-        if ids != selectedIDs { save(ids: ids, custom: custom) }
+        if ids != selectedIDs {
+            save(ids: ids, custom: custom)
+        }
         return true
     }
 }
@@ -149,9 +162,17 @@ struct MediaSettingsView: View {
     @FocusState private var previewFocused: Bool
 
     private let rowHeight: CGFloat = 34
-    private var selected: [String] { settings.selectedIDs }
-    private var available: [MediaSettings.Candidate] { settings.availableCandidates }
-    private var hasSpace: Bool { selected.count < MediaGrid.limit }
+    private var selected: [String] {
+        settings.selectedIDs
+    }
+
+    private var available: [MediaSettings.Candidate] {
+        settings.availableCandidates
+    }
+
+    private var hasSpace: Bool {
+        selected.count < MediaGrid.limit
+    }
 
     private struct AppDrag {
         let id: String
@@ -197,7 +218,9 @@ struct MediaSettingsView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
             HStack {
                 Button(L10n.tr("添加应用…"), action: addApplication)
                 Spacer()
@@ -320,7 +343,10 @@ struct MediaSettingsView: View {
                 .shadow(color: .black.opacity(0.20), radius: 8, y: 4)
                 .position(
                     x: min(max(drag.location.x + 12 + width / 2, width / 2), geometry.size.width - width / 2),
-                    y: min(max(drag.location.y + rowHeight / 2 + 8, rowHeight / 2), geometry.size.height - rowHeight / 2)
+                    y: min(
+                        max(drag.location.y + rowHeight / 2 + 8, rowHeight / 2),
+                        geometry.size.height - rowHeight / 2
+                    )
                 )
         }
         .allowsHitTesting(false)
@@ -373,8 +399,8 @@ struct MediaSettingsView: View {
     }
 
     private func activeSlot(for id: String, at point: CGPoint) -> Int? {
-        guard activeFrame.contains(point) else { return nil }
-        guard selected.contains(id) || (hasSpace && resolved[id] != nil) else { return nil }
+        guard activeFrame.contains(point),
+              selected.contains(id) || (hasSpace && resolved[id] != nil) else { return nil }
         return insertionSlot(y: point.y - activeContentTop, count: selected.count)
     }
 
@@ -383,8 +409,8 @@ struct MediaSettingsView: View {
         return insertionSlot(y: point.y - availableContentTop, count: available.count)
     }
 
-    private func insertionSlot(y: CGFloat, count: Int) -> Int {
-        min(max(Int((y / rowHeight).rounded()), 0), count)
+    private func insertionSlot(y verticalOffset: CGFloat, count: Int) -> Int {
+        min(max(Int((verticalOffset / rowHeight).rounded()), 0), count)
     }
 
     private func placeDroppedApp(_ id: String, inSlot slot: Int) {
@@ -400,7 +426,8 @@ struct MediaSettingsView: View {
     }
 
     private func refresh() {
-        resolved = Dictionary(uniqueKeysWithValues: settings.candidates.compactMap(settings.resolve).map { ($0.id, $0) })
+        resolved = Dictionary(uniqueKeysWithValues: settings.candidates.compactMap(settings.resolve)
+            .map { ($0.id, $0) })
     }
 
     private func addApplication() {
@@ -416,8 +443,12 @@ struct MediaSettingsView: View {
         let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
             ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
             ?? url.deletingPathExtension().lastPathComponent
-        let candidate = MediaSettings.Candidate(id: id, name: name, path: url.path,
-                                                webURL: settings.candidates.first { $0.id == id }?.webURL)
+        let candidate = MediaSettings.Candidate(
+            id: id,
+            name: name,
+            path: url.path,
+            webURL: settings.candidates.first { $0.id == id }?.webURL
+        )
         let custom = settings.custom.filter { $0.id != id } + [candidate]
         let activate = !selected.contains(id) && hasSpace && settings.resolve(candidate) != nil
         settings.save(ids: activate ? selected + [id] : selected, custom: custom)

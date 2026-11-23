@@ -4,15 +4,20 @@ import RemoteCore
 
 /// Legacy bytes belong to the test target; the shipping app starts without models.
 var legacyModelFixtureURL: URL {
-    Bundle.module.url(forResource: "xiaomi-2-pro", withExtension: nil,
-                      subdirectory: "Fixtures/LegacyModels")!
+    Bundle.module.url(
+        forResource: "xiaomi-2-pro",
+        withExtension: nil,
+        subdirectory: "Fixtures/LegacyModels"
+    )!
 }
 
+@MainActor
 extension RemoteCatalog {
     /// A reader fixture only. Accessing it never installs a production model.
-    @MainActor var builtIn: RemoteDefinition {
-        do { return try RemoteDefinition.read(legacyModelFixtureURL) }
-        catch { preconditionFailure("Invalid legacy model test fixture: \(error)") }
+    var builtIn: RemoteDefinition {
+        do { return try RemoteDefinition.read(legacyModelFixtureURL) } catch {
+            preconditionFailure("Invalid legacy model test fixture: \(error)")
+        }
     }
 }
 
@@ -21,8 +26,9 @@ extension RemoteCatalog {
 func fixtureCatalog(directory: URL) -> RemoteCatalog {
     var catalog = RemoteCatalog(directory: directory)
     if !catalog.models.contains(where: { $0.id == RemoteDefinition.xiaomiID }) {
-        do { _ = try catalog.install(legacyModelFixtureURL) }
-        catch { preconditionFailure("Cannot install legacy model test fixture: \(error)") }
+        do { _ = try catalog.install(legacyModelFixtureURL) } catch {
+            preconditionFailure("Cannot install legacy model test fixture: \(error)")
+        }
     }
     return catalog
 }
@@ -42,18 +48,29 @@ func seedInstalledLegacyModel(in directory: URL) {
 }
 
 @MainActor
-func fixtureRemoteModel(hid: any RemoteInputSource, storeURL: URL,
-                        dictation: DictationController = DictationController(),
-                        permissions: PermissionAccess = .init(postEvents: { true }, accessibility: { true }),
-                        powerHoldDelay: Duration = .milliseconds(600),
-                        doubleClickDelay: Duration = .milliseconds(300),
-                        gestureNow: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
-                        foregroundApp: AppTarget = .chatGPT,
-                        runAction: @escaping @MainActor (AgentAction, AppTarget?) async throws -> Void) -> RemoteModel {
+func fixtureRemoteModel(
+    hid: any RemoteInputSource,
+    storeURL: URL,
+    dictation: DictationController = DictationController(),
+    permissions: PermissionAccess = .init(postEvents: { true }, accessibility: { true }),
+    powerHoldDelay: Duration = .milliseconds(600),
+    doubleClickDelay: Duration = .milliseconds(300),
+    gestureNow: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
+    foregroundApp: AppTarget = .chatGPT,
+    runAction: @escaping @MainActor (AgentAction, AppTarget?) async throws -> Void
+) -> RemoteModel {
     seedInstalledLegacyModel(in: storeURL.deletingLastPathComponent().appending(path: "RemoteModels"))
-    let model = RemoteModel(hid: hid, storeURL: storeURL, dictation: dictation, permissions: permissions,
-                            powerHoldDelay: powerHoldDelay, doubleClickDelay: doubleClickDelay, gestureNow: gestureNow,
-                            foreground: { .init(bundleID: foregroundApp.bundleID, pid: 123) }, runAction: runAction)
+    let model = RemoteModel(
+        hid: hid,
+        storeURL: storeURL,
+        dictation: dictation,
+        permissions: permissions,
+        powerHoldDelay: powerHoldDelay,
+        doubleClickDelay: doubleClickDelay,
+        gestureNow: gestureNow,
+        foreground: { .init(bundleID: foregroundApp.bundleID, pid: 123) },
+        runAction: runAction
+    )
     model.selectEditingApp(foregroundApp)
     return model
 }

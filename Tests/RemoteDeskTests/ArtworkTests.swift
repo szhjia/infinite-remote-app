@@ -1,11 +1,12 @@
 import AppKit
-import SwiftUI
 @testable import RemoteDesk
+import SwiftUI
 import Testing
 
 @Test @MainActor
 func directionRingAndNFCStayAlignedInBothWindowSizes() throws {
-    let model = RemoteCatalog(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)).builtIn
+    let model = RemoteCatalog(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        .builtIn
     for size in [CGSize(width: 330, height: 475), CGSize(width: 152, height: 451)] {
         let projection = ArtworkProjection(layout: model.layout, available: size)
         func shape(_ id: String) throws -> Hotspot {
@@ -39,15 +40,29 @@ func directionRingAndNFCStayAlignedInBothWindowSizes() throws {
 
 @Test @MainActor
 func croppedArtworkRendersEvenWhenMostOfThePNGIsOutsideTheVisibleArea() throws {
-    let builtIn = RemoteCatalog(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)).builtIn
-    let layout = RemoteDefinition.Layout(width: builtIn.layout.width, height: builtIn.layout.height,
-                                         visible: .init(x: 100, y: 106, width: 525, height: 240),
-                                         keys: Array(builtIn.layout.keys.prefix(2)), anchors: [])
-    let cropped = RemoteDefinition(manifest: builtIn.manifest, layout: layout, inputs: [],
-                                   front: builtIn.front, artwork: builtIn.artwork)
-    let view = RemoteArtwork(definition: cropped, highlight: { _ in .clear },
-                             help: { $0.name }, activate: { _ in })
-        .frame(width: 245, height: 150)
+    let builtIn = RemoteCatalog(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        .builtIn
+    let layout = RemoteDefinition.Layout(
+        width: builtIn.layout.width,
+        height: builtIn.layout.height,
+        visible: .init(x: 100, y: 106, width: 525, height: 240),
+        keys: Array(builtIn.layout.keys.prefix(2)),
+        anchors: []
+    )
+    let cropped = RemoteDefinition(
+        manifest: builtIn.manifest,
+        layout: layout,
+        inputs: [],
+        front: builtIn.front,
+        artwork: builtIn.artwork
+    )
+    let view = RemoteArtwork(
+        definition: cropped,
+        highlight: { _ in .clear },
+        help: { $0.name },
+        activate: { _ in }
+    )
+    .frame(width: 245, height: 150)
     let image = try #require(ImageRenderer(content: view).cgImage)
     let pixels = NSBitmapImageRep(cgImage: image)
     let center = try #require(pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2))

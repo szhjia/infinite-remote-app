@@ -1,0 +1,12 @@
+--swiftversion 6.0
+--indent 4
+--linebreaks lf
+--maxwidth 120
+--guard-else same-line
+--semicolons never
+--trailing-commas never
+--wrap-arguments before-first
+--wrap-parameters before-first
+# SwiftLint checks same-line opening braces, including multiline declarations.
+--disable wrapMultilineStatementBraces
+--exclude .build,dist

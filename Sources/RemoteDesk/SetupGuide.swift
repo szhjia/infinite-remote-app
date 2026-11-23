@@ -13,13 +13,18 @@ struct SetupGuide: View {
     let restart: () -> Void
     @State private var stage: SetupStage
     @State private var waitsForRemoteOnResume: Bool
-    @State private var voiceDriverReady = false
     @AccessibilityFocusState private var headingFocused: Bool
 
-    init(model: RemoteModel, library: ResourceLibrary, stage: SetupStage,
-         showsKeyboardFocus: @escaping () -> Bool = { false },
-         saveStage: @escaping (SetupStage) -> Void, deferSetup: @escaping () -> Void,
-         finish: @escaping () -> Void, restart: @escaping () -> Void) {
+    init(
+        model: RemoteModel,
+        library: ResourceLibrary,
+        stage: SetupStage,
+        showsKeyboardFocus: @escaping () -> Bool = { false },
+        saveStage: @escaping (SetupStage) -> Void,
+        deferSetup: @escaping () -> Void,
+        finish: @escaping () -> Void,
+        restart: @escaping () -> Void
+    ) {
         self.model = model
         self.library = library
         self.showsKeyboardFocus = showsKeyboardFocus
@@ -35,7 +40,9 @@ struct SetupGuide: View {
             && readiness.hasPermissions && readiness.canPostShortcuts)
     }
 
-    private var readiness: SetupReadiness { SetupReadiness(model: model) }
+    private var readiness: SetupReadiness {
+        SetupReadiness(model: model)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -44,9 +51,13 @@ struct SetupGuide: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($headingFocused)
                 Spacer()
-                Text("\(stage.position + 1) / \(SetupStage.allCases.count)")
-                    .monospacedDigit().foregroundStyle(.secondary)
-                    .accessibilityLabel(L10n.format("第 %d 步，共 %d 步", stage.position + 1, SetupStage.allCases.count))
+                if let position = stage.position {
+                    Text("\(position) / \(SetupStage.buttonSteps.count)")
+                        .monospacedDigit().foregroundStyle(.secondary)
+                        .accessibilityLabel(L10n.format("第 %d 步，共 %d 步", position, SetupStage.buttonSteps.count))
+                } else if stage == .voiceDriver {
+                    Text(L10n.tr("可选设置")).foregroundStyle(.secondary)
+                }
             }
             .padding(.horizontal, 28)
             .padding(.top, 22)
@@ -54,10 +65,11 @@ struct SetupGuide: View {
             Group {
                 switch stage {
                 case .welcome: SetupBanner()
-                case .voiceDriver: voiceDriver
+                case .voiceDriver: SetupVoiceStep(model: model)
                 case .remote: SetupRemoteStep(model: model, library: library)
                 case .permissions: permissions
-                case .ready: ready
+                case .ready:
+                    SetupButtonStep(model: model, readiness: readiness) { stage = .voiceDriver }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -69,8 +81,8 @@ struct SetupGuide: View {
         .frame(width: Self.windowSize.width, height: Self.windowSize.height)
         .background(Color(nsColor: .windowBackgroundColor))
         .focusEffectDisabled(!showsKeyboardFocus())
-        .onChange(of: readiness.canFinish, initial: true) { _, canFinish in
-            if waitsForRemoteOnResume && stage == .permissions && canFinish {
+        .onChange(of: readiness.canTestButtons, initial: true) { _, canTest in
+            if waitsForRemoteOnResume, stage == .permissions, canTest {
                 stage = .ready
             }
         }
@@ -81,31 +93,24 @@ struct SetupGuide: View {
                 headingFocused = true
             }
         }
-        .task(id: stage) {
-            guard stage == .voiceDriver else { return }
-            while !Task.isCancelled {
-                voiceDriverReady = BlackHoleDevice.currentID() != nil
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
     }
 
     private var footer: some View {
         HStack(spacing: 12) {
             Button(L10n.tr("稍后继续"), action: deferSetup)
             Spacer()
-            if let previous = stage.adjacent(-1) {
+            if let previous = stage.previous {
                 Button(L10n.tr("上一步")) { stage = previous }
             }
-            if stage == .permissions && model.shortcutsNeedRestart {
+            if stage == .permissions, model.shortcutsNeedRestart {
                 Button(L10n.tr("重启应用"), action: restart)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             } else {
                 Button(primaryTitle, action: advance)
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canAdvance)
+                    .keyboardShortcut(stage == .ready ? nil : .defaultAction)
+                    .disabled(!stage.canAdvance(using: readiness))
             }
         }
         .padding(.horizontal, 28)
@@ -115,51 +120,20 @@ struct SetupGuide: View {
     private var primaryTitle: String {
         switch stage {
         case .welcome: L10n.tr("开始设置")
-        case .voiceDriver: L10n.tr(voiceDriverReady ? "继续" : "跳过此步")
-        case .remote, .permissions: L10n.tr("继续")
+        case .voiceDriver: L10n.tr(readiness.canFinish ? "打开按键映射" : "继续设置遥控器")
+        case .remote: L10n.tr("继续")
+        case .permissions: L10n.tr("测试实体按键")
         case .ready: L10n.tr("打开按键映射")
         }
     }
 
-    private var canAdvance: Bool {
-        switch stage {
-        case .welcome, .voiceDriver: true
-        case .remote: readiness.connected
-        case .permissions, .ready: readiness.canFinish
-        }
-    }
-
     private func advance() {
-        guard canAdvance else { return }
-        if let next = stage.adjacent(1) { stage = next }
-        else { finish() }
-    }
-
-    private var voiceDriver: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Label("BlackHole 2ch", systemImage: "waveform")
-                .font(.title2.bold())
-            Text(L10n.tr("用遥控器机身麦克风听写时，BlackHole 2ch 会把遥控器音频交给语音应用。只使用按键或 Mac 麦克风时，可以跳过。"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L10n.tr("1. 从 Existential Audio 下载 BlackHole 2ch。"))
-                Text(L10n.tr("2. 打开安装包，用 Mac 管理员权限完成安装。"))
-                Text(L10n.tr("3. 重启 Mac，再打开无限遥控器。引导会回到此页并重新检测。"))
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 14) {
-                Link(L10n.tr("下载 BlackHole 2ch"), destination: URL(string: "https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg")!)
-                    .buttonStyle(.borderedProminent)
-                Link(L10n.tr("打开官方下载页"), destination: URL(string: "https://existential.audio/blackhole/")!)
-                Button(L10n.tr("重新检查")) { voiceDriverReady = BlackHoleDevice.currentID() != nil }
-            }
-            Label(L10n.tr(voiceDriverReady ? "已检测到 BlackHole 2ch" : "尚未检测到 BlackHole 2ch"),
-                  systemImage: voiceDriverReady ? "checkmark.circle.fill" : "circle.dashed")
-                .foregroundStyle(voiceDriverReady ? Color.green : Color.secondary)
-            Spacer(minLength: 0)
+        guard stage.canAdvance(using: readiness) else { return }
+        if let next = stage.next(using: readiness) {
+            stage = next
+        } else {
+            finish()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var permissions: some View {
@@ -170,35 +144,15 @@ struct SetupGuide: View {
             if !readiness.connected {
                 Label(L10n.tr("正在等待遥控器连接。若未连上，可返回上一步检查蓝牙。"), systemImage: "antenna.radiowaves.left.and.right")
                     .foregroundStyle(.secondary)
-            } else if readiness.hasPermissions && !readiness.listening {
+            } else if readiness.hasPermissions, !readiness.listening {
                 Label(L10n.tr("已授权，但暂时无法读取按键。"), systemImage: "exclamationmark.circle")
                     .foregroundStyle(.secondary)
             }
-            if !readiness.canFinish {
+            if !readiness.canTestButtons {
                 Button(L10n.tr("重新检查"), action: model.refreshPermissions)
             }
             Spacer(minLength: 0)
         }
-    }
-
-    private var ready: some View {
-        VStack(spacing: 12) {
-            Image(systemName: readiness.canFinish ? "checkmark.circle.fill" : "exclamationmark.circle")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(readiness.canFinish ? Color.green : Color.secondary)
-                .accessibilityHidden(true)
-            Text(L10n.tr(readiness.canFinish ? "遥控器已就绪" : "遥控器暂未就绪"))
-                .font(.largeTitle.bold())
-            Text(L10n.tr(readyDetail))
-                .foregroundStyle(.secondary)
-        }
-        .multilineTextAlignment(.center)
-    }
-
-    private var readyDetail: String {
-        guard readiness.canFinish else { return "请返回上一步检查连接和权限。" }
-        if model.hasVoiceKey { return "可以在按键映射中设置语音键和其他按键。" }
-        return "为第一个按键选一个动作，就可以试用遥控器。"
     }
 }
 
@@ -207,22 +161,40 @@ private struct SetupRemoteStep: View {
     let library: ResourceLibrary
     @State private var selectedID: String?
     @State private var installTask: Task<Void, Never>?
-    @State private var bluetoothAuthorized = false
 
-    private var source: RemoteSubscription? { library.sources.first(where: \.isDefault) }
-    private var listings: [RemoteListing] { source?.catalog?.models ?? [] }
-    private var listing: RemoteListing? { listings.first { $0.id == selectedID } ?? listings.first }
-    private var isRefreshing: Bool { source.map { library.refreshing.contains($0.id) } ?? false }
+    private var source: RemoteSubscription? {
+        library.sources.first(where: \.isDefault)
+    }
+
+    private var listings: [RemoteListing] {
+        source?.catalog?.models ?? []
+    }
+
+    private var listing: RemoteListing? {
+        listings.first { $0.id == selectedID } ?? listings.first
+    }
+
+    private var isRefreshing: Bool {
+        source.map { library.refreshing.contains($0.id) } ?? false
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if model.hasRemote {
                 let definition = model.remoteDefinition
+                if model.installedModels.count > 1 {
+                    Picker(L10n.tr("遥控器型号"), selection: Binding(
+                        get: { model.remoteDefinition.id },
+                        set: model.previewModel
+                    )) {
+                        ForEach(model.installedModels, id: \.id) { Text($0.manifest.name).tag($0.id) }
+                    }
+                    .disabled(model.hasConfigurationChanges)
+                }
                 deviceCard(brand: definition.manifest.brand?.name.resolve(), name: definition.manifest.name) {
                     Image(nsImage: definition.artwork).resizable().scaledToFit().accessibilityHidden(true)
                 } action: {
                     connectionStatus
-                    microphoneBluetoothPermission
                 }
             } else if let source, let listing {
                 if listings.count > 1 {
@@ -259,33 +231,15 @@ private struct SetupRemoteStep: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
-            if !model.hasRemote, let source, source.catalog == nil { await library.refresh(source.id) }
-        }
-        .task {
-            while !Task.isCancelled {
-                bluetoothAuthorized = RemoteMicrophone.isBluetoothAuthorized
-                try? await Task.sleep(for: .seconds(1))
+            if !model.hasRemote, let source, source.catalog == nil {
+                await library.refresh(source.id)
             }
         }
         .onDisappear { installTask?.cancel() }
     }
 
-    @ViewBuilder
-    private var microphoneBluetoothPermission: some View {
-        if model.supportsRemoteMicrophone, BlackHoleDevice.currentID() != nil {
-            HStack(spacing: 10) {
-                Label(L10n.tr(bluetoothAuthorized ? "语音蓝牙已授权" : "遥控器麦克风需要蓝牙权限"),
-                      systemImage: bluetoothAuthorized ? "checkmark.circle.fill" : "mic")
-                    .foregroundStyle(bluetoothAuthorized ? Color.green : Color.secondary)
-                if !bluetoothAuthorized {
-                    Button(L10n.tr("授权…"), action: model.requestVoiceBluetooth)
-                }
-            }
-        }
-    }
-
-    private func deviceCard<Artwork: View, Action: View>(
-        brand: String?, name: String, @ViewBuilder artwork: () -> Artwork, @ViewBuilder action: () -> Action
+    private func deviceCard(
+        brand: String?, name: String, @ViewBuilder artwork: () -> some View, @ViewBuilder action: () -> some View
     ) -> some View {
         HStack(spacing: 24) {
             artwork()
@@ -293,7 +247,9 @@ private struct SetupRemoteStep: View {
                 .frame(width: 164, height: 254)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 8) {
-                if let brand { Text(brand).font(.callout).foregroundStyle(.secondary) }
+                if let brand {
+                    Text(brand).font(.callout).foregroundStyle(.secondary)
+                }
                 Text(name).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text(L10n.tr("相关商标和产品标识归各自权利人所有。此处展示仅用于识别兼容设备。无限遥控器为独立应用。"))

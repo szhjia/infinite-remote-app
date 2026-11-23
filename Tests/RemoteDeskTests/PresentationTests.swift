@@ -1,7 +1,7 @@
 import AppKit
+@testable import RemoteDesk
 import SwiftUI
 import Testing
-@testable import RemoteDesk
 
 @Test @MainActor
 func availableMediaOrderPersistsSeparatelyFromLauncherOrder() throws {
@@ -115,8 +115,9 @@ func invalidPresentationFieldsAreRejectedByTheAppReader() throws {
 }
 
 @Test @MainActor
-func legacyPresentationKeepsExistingSidesAndEveryHotspotProjection() throws {
-    let builtIn = RemoteCatalog(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)).builtIn
+func legacyPresentationKeepsExistingSidesAndEveryHotspotProjection() {
+    let builtIn = RemoteCatalog(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        .builtIn
     let right = Set(["voice", "ok", "down", "right", "plus", "minus", "tv"])
     #expect(builtIn.layout.visible.rect == CGRect(x: 100, y: 106, width: 525, height: 2001))
     for size in [CGSize(width: 330, height: 475), CGSize(width: 152, height: 451)] {
@@ -126,15 +127,16 @@ func legacyPresentationKeepsExistingSidesAndEveryHotspotProjection() throws {
         for key in builtIn.layout.keys {
             #expect(labels.first { $0.id == .key(key.id) }?.trailing == right.contains(key.id))
             let frame = projection.frame(for: key.shape)
-            #expect(abs(frame.minX - (key.shape.x * 724 - key.shape.width * 724 / 2 - 100) * scale) < 0.000001)
-            #expect(abs(frame.minY - (key.shape.y * 2172 - key.shape.height * 2172 / 2 - 106) * scale) < 0.000001)
+            #expect(abs(frame.minX - (key.shape.centerX * 724 - key.shape.width * 724 / 2 - 100) * scale) < 0.000001)
+            #expect(abs(frame.minY - (key.shape.centerY * 2172 - key.shape.height * 2172 / 2 - 106) * scale) < 0.000001)
         }
     }
 }
 
 @Test @MainActor
 func guideSeparatesDPadLeadersAndUsesTheConfigurationIcons() throws {
-    let builtIn = RemoteCatalog(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)).builtIn
+    let builtIn = RemoteCatalog(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        .builtIn
     let size = CGSize(width: 474, height: 475)
     let guide = DeviceGuideLayout(definition: builtIn, viewport: size)
     let projection = ArtworkProjection(layout: builtIn.layout, available: guide.artwork.size)
@@ -157,16 +159,34 @@ func guideSeparatesDPadLeadersAndUsesTheConfigurationIcons() throws {
 
 @Test @MainActor
 func denseGuideKeepsEveryLabelAndFansOutSharedAnchors() throws {
-    let builtIn = RemoteCatalog(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)).builtIn
+    let builtIn = RemoteCatalog(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        .builtIn
     let source = try #require(builtIn.layout.keys.first)
-    let keys = (0..<32).map { index in
-        RemoteKey(id: "key-\(index)", name: "Key \(index)", symbol: source.symbol, shape: source.shape,
-                  longPress: nil, doublePress: nil, annotationSide: .leading)
+    let keys = (0 ..< 32).map { index in
+        RemoteKey(
+            id: "key-\(index)",
+            name: "Key \(index)",
+            symbol: source.symbol,
+            shape: source.shape,
+            longPress: nil,
+            doublePress: nil,
+            annotationSide: .leading
+        )
     }
-    let layout = RemoteDefinition.Layout(width: builtIn.layout.width, height: builtIn.layout.height,
-                                         visible: builtIn.layout.visible, keys: keys, anchors: [])
-    let definition = RemoteDefinition(manifest: builtIn.manifest, layout: layout, inputs: [],
-                                      front: builtIn.front, artwork: builtIn.artwork)
+    let layout = RemoteDefinition.Layout(
+        width: builtIn.layout.width,
+        height: builtIn.layout.height,
+        visible: builtIn.layout.visible,
+        keys: keys,
+        anchors: []
+    )
+    let definition = RemoteDefinition(
+        manifest: builtIn.manifest,
+        layout: layout,
+        inputs: [],
+        front: builtIn.front,
+        artwork: builtIn.artwork
+    )
     let viewport = CGSize(width: 474, height: 475)
     let guide = DeviceGuideLayout(definition: definition, viewport: viewport)
     #expect(guide.size.height > viewport.height)
@@ -189,17 +209,22 @@ private func expectClearGuide(_ guide: DeviceGuideLayout) {
 }
 
 private func guideLeadersIntersect(_ first: [CGPoint], _ second: [CGPoint]) -> Bool {
-    func cross(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat {
-        (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    func cross(_ start: CGPoint, _ end: CGPoint, _ point: CGPoint) -> CGFloat {
+        (end.x - start.x) * (point.y - start.y) - (end.y - start.y) * (point.x - start.x)
     }
-    return zip(first, first.dropFirst()).contains { a, b in
-        zip(second, second.dropFirst()).contains { c, d in
-            let sides = (cross(a, b, c), cross(a, b, d), cross(c, d, a), cross(c, d, b))
-            if abs(sides.0) < 0.0001 && abs(sides.1) < 0.0001
-                && abs(sides.2) < 0.0001 && abs(sides.3) < 0.0001 {
-                return min(max(a.x, b.x), max(c.x, d.x)) - max(min(a.x, b.x), min(c.x, d.x)) > 0.0001
+    return zip(first, first.dropFirst()).contains { firstStart, firstEnd in
+        zip(second, second.dropFirst()).contains { secondStart, secondEnd in
+            let secondStartSide = cross(firstStart, firstEnd, secondStart)
+            let secondEndSide = cross(firstStart, firstEnd, secondEnd)
+            let firstStartSide = cross(secondStart, secondEnd, firstStart)
+            let firstEndSide = cross(secondStart, secondEnd, firstEnd)
+            if abs(secondStartSide) < 0.0001, abs(secondEndSide) < 0.0001,
+               abs(firstStartSide) < 0.0001, abs(firstEndSide) < 0.0001 {
+                let overlapStart = max(min(firstStart.x, firstEnd.x), min(secondStart.x, secondEnd.x))
+                let overlapEnd = min(max(firstStart.x, firstEnd.x), max(secondStart.x, secondEnd.x))
+                return overlapEnd - overlapStart > 0.0001
             }
-            return sides.0 * sides.1 < -0.0001 && sides.2 * sides.3 < -0.0001
+            return secondStartSide * secondEndSide < -0.0001 && firstStartSide * firstEndSide < -0.0001
         }
     }
 }
@@ -214,35 +239,45 @@ private func presentationFixture(at folder: URL, from definition: RemoteDefiniti
         let data = try Data(contentsOf: source.appending(path: file))
         var json = try JSONSerialization.jsonObject(with: data)
         if file == "manifest.json" {
-            var manifest = json as! [String: Any]
+            var manifest = try #require(json as? [String: Any])
             manifest["id"] = "presentation-fixture"
             manifest["devices"] = [["vendor": 0x3456, "product": 0x7890]]
-            manifest["capabilities"] = (manifest["capabilities"] as! [[String: Any]]).map { item in
+            let capabilities = try #require(manifest["capabilities"] as? [[String: Any]])
+            manifest["capabilities"] = capabilities.map { item in
                 var item = item
-                if item["id"] as? String == "usb-c" { item["id"] = "charging" }
+                if item["id"] as? String == "usb-c" {
+                    item["id"] = "charging"
+                }
                 item["status"] = legacy ? nil : "设备具备 · 本地充电"
                 return item
             }
             json = manifest
         } else if file == "layout.json" {
-            var layout = json as! [String: Any]
-            layout["keys"] = (layout["keys"] as! [[String: Any]]).map { key in
+            var layout = try #require(json as? [String: Any])
+            let keys = try #require(layout["keys"] as? [[String: Any]])
+            layout["keys"] = try keys.map { key in
                 var key = key
-                key["id"] = names[key["id"] as! String] ?? key["id"]
+                let keyID = try #require(key["id"] as? String)
+                key["id"] = names[keyID] ?? keyID
                 key["annotationSide"] = legacy ? nil : "leading"
                 return key
             }
-            layout["anchors"] = (layout["anchors"] as! [[String: Any]]).map { anchor in
+            let anchors = try #require(layout["anchors"] as? [[String: Any]])
+            layout["anchors"] = anchors.map { anchor in
                 var anchor = anchor
-                if anchor["capability"] as? String == "usb-c" { anchor["capability"] = "charging" }
+                if anchor["capability"] as? String == "usb-c" {
+                    anchor["capability"] = "charging"
+                }
                 anchor["annotationSide"] = legacy ? nil : "trailing"
                 return anchor
             }
             json = layout
         } else {
-            json = (json as! [[String: Any]]).map { rule in
+            let rules = try #require(json as? [[String: Any]])
+            json = try rules.map { rule in
                 var rule = rule
-                rule["key"] = names[rule["key"] as! String] ?? rule["key"]
+                let keyID = try #require(rule["key"] as? String)
+                rule["key"] = names[keyID] ?? keyID
                 return rule
             }
         }

@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 import RemoteCore
-import Testing
 @testable import RemoteDesk
+import Testing
 
 private struct EngineFixture {
     let directory: URL
@@ -25,7 +25,9 @@ private struct EngineFixture {
                 object["capabilities"] = (object["capabilities"] as? [[String: Any]] ?? []).map { capability in
                     var value = capability
                     for field in ["name", "description", "status"] {
-                        if let text = value[field] as? String { value[field] = ["en": text] }
+                        if let text = value[field] as? String {
+                            value[field] = ["en": text]
+                        }
                     }
                     return value
                 }
@@ -35,7 +37,9 @@ private struct EngineFixture {
             try mutate("layout.json") { object in
                 object["keys"] = (object["keys"] as? [[String: Any]] ?? []).map { key in
                     var value = key
-                    if let name = value["name"] as? String { value["name"] = ["en": name] }
+                    if let name = value["name"] as? String {
+                        value["name"] = ["en": name]
+                    }
                     return value
                 }
             }
@@ -49,7 +53,9 @@ private struct EngineFixture {
         try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]).write(to: file)
     }
 
-    func cleanup() { try? FileManager.default.removeItem(at: directory) }
+    func cleanup() {
+        try? FileManager.default.removeItem(at: directory)
+    }
 }
 
 @Test
@@ -57,7 +63,7 @@ func emptyCatalogHasNoRealModelAndEmptyPresentationHasNoActions() {
     let catalog = RemoteCatalog(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
     #expect(catalog.models.isEmpty)
     #expect(catalog.loadIssues.isEmpty)
-    #expect(catalog.model(for: DeviceID(vendor: 0x2717, product: 0x32b8, name: "Remote")) == nil)
+    #expect(catalog.model(for: DeviceID(vendor: 0x2717, product: 0x32B8, name: "Remote")) == nil)
     #expect(RemoteDefinition.empty.id.isEmpty)
     #expect(RemoteDefinition.empty.layout.keys.isEmpty)
     #expect(RemoteDefinition.empty.actionSlots.isEmpty)
@@ -179,7 +185,7 @@ func installationPersistsOwnershipAndOnlyAcceptsNewerReleaseFromSameSource() thr
     #expect(reloaded.loadIssues.isEmpty)
     #expect(reloaded.owner(of: "example-remote") == "official")
     #expect(reloaded.models.first?.manifest.release == "1.1.0")
-    #expect(FileManager.default.fileExists(atPath: try #require(reloaded.models.first).front.path))
+    #expect(try FileManager.default.fileExists(atPath: #require(reloaded.models.first).front.path))
 }
 
 @Test
@@ -189,11 +195,17 @@ func failedUpdateLeavesPriorInstallationAndDeviceConflictsAreRejected() throws {
     let installed = fixture.directory.appending(path: "installed")
     var catalog = RemoteCatalog(directory: installed)
     _ = try catalog.install(fixture.package)
-    try fixture.mutate("manifest.json") { $0["release"] = "2.0.0"; $0["front"] = "missing.png" }
+    try fixture.mutate("manifest.json") {
+        $0["release"] = "2.0.0"
+        $0["front"] = "missing.png"
+    }
     #expect(throws: (any Error).self) { try catalog.install(fixture.package) }
     #expect(catalog.models.first?.manifest.release == "1.0.0")
     #expect(RemoteCatalog(directory: installed).models.first?.manifest.release == "1.0.0")
-    try fixture.mutate("manifest.json") { $0["id"] = "another-model"; $0["front"] = "front.png" }
+    try fixture.mutate("manifest.json") {
+        $0["id"] = "another-model"
+        $0["front"] = "front.png"
+    }
     #expect(throws: RemotePackageError.self) { try catalog.install(fixture.package) }
     #expect(catalog.models.count == 1)
 }
@@ -208,7 +220,9 @@ func packageUpdatesPreserveEveryPreviouslyExposedActionSlot() throws {
     try fixture.mutate("layout.json") { object in
         object["keys"] = (object["keys"] as? [[String: Any]] ?? []).map { key in
             var key = key
-            if key["id"] as? String == "power" { key["longPress"] = false }
+            if key["id"] as? String == "power" {
+                key["longPress"] = false
+            }
             return key
         }
     }
@@ -218,26 +232,30 @@ func packageUpdatesPreserveEveryPreviouslyExposedActionSlot() throws {
 
 private struct EngineZipEntry {
     let path: String
-    var contents: Data = Data("hello".utf8)
+    var contents: Data = .init("hello".utf8)
     var method: UInt16 = 0
     var flags: UInt16 = 0
-    var external: UInt32 = 0x81a40000
-    var expanded: Int? = nil
-    var checksum: UInt32? = nil
-    var localPath: String? = nil
+    var external: UInt32 = 0x81A4_0000
+    var expanded: Int?
+    var checksum: UInt32?
+    var localPath: String?
 }
 
 private func engineCRC(_ bytes: Data) -> UInt32 {
     var crc = UInt32.max
     for byte in bytes {
         crc ^= UInt32(byte)
-        for _ in 0..<8 { crc = (crc >> 1) ^ (crc & 1 == 0 ? 0 : 0xedb88320) }
+        for _ in 0 ..< 8 {
+            crc = (crc >> 1) ^ (crc & 1 == 0 ? 0 : 0xEDB8_8320)
+        }
     }
     return crc ^ UInt32.max
 }
 
 private func engineZIP(_ entries: [EngineZipEntry]) -> Data {
-    func u16(_ value: UInt16) -> Data { Data([UInt8(truncatingIfNeeded: value), UInt8(truncatingIfNeeded: value >> 8)]) }
+    func u16(_ value: UInt16) -> Data {
+        Data([UInt8(truncatingIfNeeded: value), UInt8(truncatingIfNeeded: value >> 8)])
+    }
     func u32(_ value: UInt32) -> Data {
         Data([UInt8(truncatingIfNeeded: value), UInt8(truncatingIfNeeded: value >> 8),
               UInt8(truncatingIfNeeded: value >> 16), UInt8(truncatingIfNeeded: value >> 24)])
@@ -248,16 +266,16 @@ private func engineZIP(_ entries: [EngineZipEntry]) -> Data {
         let name = Data(entry.path.utf8), localName = Data((entry.localPath ?? entry.path).utf8)
         let size = UInt32(entry.expanded ?? entry.contents.count)
         let crc = entry.checksum ?? engineCRC(entry.contents)
-        data += u32(0x04034b50) + u16(20) + u16(entry.flags) + u16(entry.method) + u16(0) + u16(0)
+        data += u32(0x0403_4B50) + u16(20) + u16(entry.flags) + u16(entry.method) + u16(0) + u16(0)
         data += u32(crc) + u32(UInt32(entry.contents.count)) + u32(size) + u16(UInt16(localName.count)) + u16(0)
         data += localName + entry.contents
-        central += u32(0x02014b50) + u16(0x0314) + u16(20) + u16(entry.flags) + u16(entry.method) + u16(0) + u16(0)
+        central += u32(0x0201_4B50) + u16(0x0314) + u16(20) + u16(entry.flags) + u16(entry.method) + u16(0) + u16(0)
         central += u32(crc) + u32(UInt32(entry.contents.count)) + u32(size) + u16(UInt16(name.count)) + u16(0) + u16(0)
         central += u16(0) + u16(0) + u32(entry.external) + u32(offset) + name
     }
     let start = data.count
     data += central
-    data += u32(0x06054b50) + u16(0) + u16(0) + u16(UInt16(entries.count)) + u16(UInt16(entries.count))
+    data += u32(0x0605_4B50) + u16(0) + u16(0) + u16(UInt16(entries.count)) + u16(UInt16(entries.count))
     data += u32(UInt32(central.count)) + u32(UInt32(start)) + u16(0)
     return data
 }
@@ -268,10 +286,15 @@ func zipStoredAndDeflatedEntriesRoundTripWithBoundedIntegrityChecks() throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     // Raw RFC1951 DEFLATE of "hello".
-    let compressed = Data([0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00])
+    let compressed = Data([0xCB, 0x48, 0xCD, 0xC9, 0xC9, 0x07, 0x00])
     let entries = [EngineZipEntry(path: "model/stored.txt"),
-                   EngineZipEntry(path: "model/deflated.txt", contents: compressed, method: 8,
-                                  expanded: 5, checksum: engineCRC(Data("hello".utf8)))]
+                   EngineZipEntry(
+                       path: "model/deflated.txt",
+                       contents: compressed,
+                       method: 8,
+                       expanded: 5,
+                       checksum: engineCRC(Data("hello".utf8))
+                   )]
     let archive = directory.appending(path: "valid.zip")
     try engineZIP(entries).write(to: archive)
     let extracted = try PackageArchive.extract(archive, to: directory.appending(path: "extracted"))
@@ -290,10 +313,13 @@ func zipRootDirectoryEntriesAndSymlinkedTempParentsKeepCorrectRelativePaths() th
     try files.createSymbolicLink(at: alias, withDestinationURL: canonical)
     let archive = canonical.appending(path: "package.zip")
     try engineZIP([
-        EngineZipEntry(path: "model/", contents: Data(), external: 0x41ed0010),
+        EngineZipEntry(path: "model/", contents: Data(), external: 0x41ED_0010),
         EngineZipEntry(path: "model/file.txt")
     ]).write(to: archive)
-    let extracted = try PackageArchive.extract(archive, to: alias.appending(path: "output", directoryHint: .isDirectory))
+    let extracted = try PackageArchive.extract(
+        archive,
+        to: alias.appending(path: "output", directoryHint: .isDirectory)
+    )
     #expect(extracted.lastPathComponent == "model")
     #expect(try Data(contentsOf: extracted.appending(path: "file.txt")) == Data("hello".utf8))
     let canonicalOutput = canonical.appending(path: "output/model/file.txt")
@@ -310,12 +336,17 @@ func zipRejectsTraversalDuplicateNamesLinksEncryptionHeaderMismatchAndBombs() th
         [.init(path: "model/file"), .init(path: "other/file")],
         [.init(path: "model/file"), .init(path: "model/file")],
         [.init(path: "model/FILE"), .init(path: "model/file")],
-        [.init(path: "model/link", external: 0xa1ff0000)],
+        [.init(path: "model/link", external: 0xA1FF_0000)],
         [.init(path: "model/file", flags: 1)], [.init(path: "model/file", localPath: "model/other")],
         [.init(path: "model/file", expanded: 64 * 1024 * 1024)],
         [.init(path: "model/file", checksum: 123)],
-        [.init(path: "model/file", contents: Data([0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00]), method: 8,
-               expanded: 1, checksum: 1)]
+        [.init(
+            path: "model/file",
+            contents: Data([0xCB, 0x48, 0xCD, 0xC9, 0xC9, 0x07, 0x00]),
+            method: 8,
+            expanded: 1,
+            checksum: 1
+        )]
     ]
     for (index, entries) in malformed.enumerated() {
         let archive = directory.appending(path: "bad-\(index).zip")
@@ -332,7 +363,7 @@ func validZIPInstallsOfflineAndInvalidStoredFoldersReportIssues() throws {
     let fixture = try EngineFixture()
     defer { fixture.cleanup() }
     let entries = try FileManager.default.contentsOfDirectory(at: fixture.package, includingPropertiesForKeys: nil)
-        .map { EngineZipEntry(path: "example-remote/" + $0.lastPathComponent, contents: try Data(contentsOf: $0)) }
+        .map { try EngineZipEntry(path: "example-remote/" + $0.lastPathComponent, contents: Data(contentsOf: $0)) }
     let archive = fixture.directory.appending(path: "package.zip")
     try engineZIP(entries).write(to: archive)
     let installed = fixture.directory.appending(path: "installed")

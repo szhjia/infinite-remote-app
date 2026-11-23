@@ -37,7 +37,10 @@ struct SubscriptionCatalog: Codable {
     static func validID(_ value: String) -> Bool {
         value.range(of: "^[a-z0-9][a-z0-9-]{0,62}$", options: .regularExpression) != nil
     }
-    static func validRelease(_ value: String) -> Bool { (try? PackageVersion(value)) != nil }
+
+    static func validRelease(_ value: String) -> Bool {
+        (try? PackageVersion(value)) != nil
+    }
 }
 
 struct RemoteSubscription: Codable, Identifiable {
@@ -49,7 +52,10 @@ struct RemoteSubscription: Codable, Identifiable {
     var title: String {
         customName ?? (isDefault ? L10n.tr("官方资源库") : catalog?.name.resolve() ?? url.host ?? url.absoluteString)
     }
-    var isDefault: Bool { url == ResourceLibrary.officialURL }
+
+    var isDefault: Bool {
+        url == ResourceLibrary.officialURL
+    }
 }
 
 /// Catalog identity is scoped by a locally assigned subscription ID, never by untrusted remote IDs.
@@ -57,10 +63,12 @@ struct RemoteSubscription: Codable, Identifiable {
 final class ResourceLibrary {
     private static let maxPersistedBytes = 8 * 1024 * 1024
     private static let maxCustomSources = 50
-    nonisolated static let officialURL = URL(string: "https://raw.githubusercontent.com/szhjia/infinite-remote-hub/main/catalog.json")!
+    nonisolated static let officialURL =
+        URL(string: "https://raw.githubusercontent.com/szhjia/infinite-remote-hub/main/catalog.json")!
     private static var defaultSource: RemoteSubscription {
         .init(id: sourceID(for: officialURL), url: officialURL)
     }
+
     private(set) var sources: [RemoteSubscription] = [ResourceLibrary.defaultSource]
     private(set) var refreshing: Set<String> = []
     private(set) var installing: Set<String> = []
@@ -80,11 +88,11 @@ final class ResourceLibrary {
             let saved = try JSONDecoder().decode([RemoteSubscription].self, from: data)
             let custom = saved.filter { !$0.isDefault }
             guard custom.count <= Self.maxCustomSources, saved.count <= Self.maxCustomSources + 1,
-                  Set(saved.map(\.id)).count == saved.count, Set(saved.map(\.url)).count == saved.count
-            else { throw CocoaError(.fileReadCorruptFile) }
+                  Set(saved.map(\.id)).count == saved.count,
+                  Set(saved.map(\.url)).count == saved.count else { throw CocoaError(.fileReadCorruptFile) }
             for source in saved {
-                guard Self.allowed(source.url), source.id == Self.sourceID(for: source.url)
-                else { throw CocoaError(.fileReadCorruptFile) }
+                guard Self.allowed(source.url),
+                      source.id == Self.sourceID(for: source.url) else { throw CocoaError(.fileReadCorruptFile) }
                 try source.catalog?.validate()
             }
             sources = [saved.first(where: \.isDefault) ?? Self.defaultSource] + custom
@@ -119,13 +127,19 @@ final class ResourceLibrary {
             // A new endpoint must not inherit the old endpoint's cache or installed packages.
             replacement = RemoteSubscription(id: Self.sourceID(for: url), url: url, customName: source.customName)
         }
-        if let name { replacement.customName = Self.customName(name) }
-        if replacement.id == id, replacement.customName == source.customName { return id }
+        if let name {
+            replacement.customName = Self.customName(name)
+        }
+        if replacement.id == id, replacement.customName == source.customName {
+            return id
+        }
         var next = sources
         next[index] = replacement
         try persist(next)
         sources = next
-        if replacement.id != id { clearErrors(for: id) }
+        if replacement.id != id {
+            clearErrors(for: id)
+        }
         return replacement.id
     }
 
@@ -175,7 +189,9 @@ final class ResourceLibrary {
     }
 
     func refreshAll() async {
-        for id in sources.map(\.id) { await refresh(id) }
+        for id in sources.map(\.id) {
+            await refresh(id)
+        }
     }
 
     func refresh(_ id: String) async {
@@ -188,8 +204,12 @@ final class ResourceLibrary {
             try catalog.validate()
             for listing in catalog.models {
                 _ = try Self.resolve(listing.package, against: source.url)
-                if let preview = listing.preview { _ = try Self.resolve(preview, against: source.url) }
-                if let logo = listing.brand?.logo { _ = try Self.resolve(logo, against: source.url) }
+                if let preview = listing.preview {
+                    _ = try Self.resolve(preview, against: source.url)
+                }
+                if let logo = listing.brand?.logo {
+                    _ = try Self.resolve(logo, against: source.url)
+                }
             }
             guard let index = sources.firstIndex(where: { $0.id == id }) else { return }
             var next = sources
@@ -211,10 +231,12 @@ final class ResourceLibrary {
         do {
             let url = try Self.resolve(listing.package, against: source.url)
             let data = try await Self.fetch(url, limit: 32 * 1024 * 1024, session: session)
-            guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == listing.packageSHA256.lowercased() else {
+            guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == listing.packageSHA256
+                .lowercased() else {
                 throw RemotePackageError.invalid(L10n.tr("资源包校验失败，请刷新订阅源后重试。"))
             }
-            let temporary = FileManager.default.temporaryDirectory.appending(path: "remote-download-\(UUID().uuidString)")
+            let temporary = FileManager.default.temporaryDirectory
+                .appending(path: "remote-download-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: temporary) }
             let archive = temporary.appending(path: "remote.zip")
@@ -260,7 +282,8 @@ final class ResourceLibrary {
     }
 
     nonisolated static func allowed(_ url: URL) -> Bool {
-        guard url.user == nil, url.password == nil, url.fragment == nil, let host = url.host, !host.isEmpty else { return false }
+        guard url.user == nil, url.password == nil, url.fragment == nil, let host = url.host,
+              !host.isEmpty else { return false }
         return url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(host))
     }
 
@@ -277,23 +300,31 @@ final class ResourceLibrary {
         request.timeoutInterval = 30
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let (bytes, response) = try await session.bytes(for: request, delegate: SubscriptionRedirectPolicy())
-        guard let response = response as? HTTPURLResponse, (200...299).contains(response.statusCode),
+        guard let response = response as? HTTPURLResponse, (200 ... 299).contains(response.statusCode),
               let finalURL = response.url, allowed(finalURL) else { throw URLError(.badServerResponse) }
         guard response.expectedContentLength <= limit else { throw URLError(.dataLengthExceedsMaximum) }
         var data = Data()
         for try await byte in bytes {
-            if data.count >= limit { throw URLError(.dataLengthExceedsMaximum) }
+            if data.count >= limit {
+                throw URLError(.dataLengthExceedsMaximum)
+            }
             data.append(byte)
-            if data.count % 65536 == 0 { try Task.checkCancellation() }
+            if data.count % 65536 == 0 {
+                try Task.checkCancellation()
+            }
         }
         return data
     }
 }
 
 private final class SubscriptionRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) {
+    func urlSession(
+        _: URLSession,
+        task _: URLSessionTask,
+        willPerformHTTPRedirection _: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
         completionHandler(request.url.map(ResourceLibrary.allowed) == true ? request : nil)
     }
 }

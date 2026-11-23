@@ -8,7 +8,10 @@ enum PermissionKind: String, Identifiable {
     enum Status {
         case notAllowed, allowed, coveredByAccessibility
 
-        var isAvailable: Bool { self != .notAllowed }
+        var isAvailable: Bool {
+            self != .notAllowed
+        }
+
         var title: String {
             switch self {
             case .notAllowed: L10n.tr("尚未授权")
@@ -18,14 +21,24 @@ enum PermissionKind: String, Identifiable {
         }
     }
 
-    var id: String { rawValue }
-    var title: String { L10n.tr(self == .inputMonitoring ? "输入监控" : "辅助功能") }
-    var symbol: String { self == .inputMonitoring ? "keyboard" : "accessibility" }
+    var id: String {
+        rawValue
+    }
+
+    var title: String {
+        L10n.tr(self == .inputMonitoring ? "输入监控" : "辅助功能")
+    }
+
+    var symbol: String {
+        self == .inputMonitoring ? "keyboard" : "accessibility"
+    }
+
     var explanation: String {
         L10n.tr(self == .inputMonitoring
             ? "允许无限遥控器读取你选择的遥控器按键。"
             : "允许无限遥控器模拟快捷键，并操作你选择的应用。")
     }
+
     @MainActor func status(in model: RemoteModel) -> Status {
         switch self {
         case .accessibility:
@@ -35,8 +48,13 @@ enum PermissionKind: String, Identifiable {
             return model.canUseAccessibility ? .coveredByAccessibility : .allowed
         }
     }
+
     @MainActor func request(in model: RemoteModel) {
-        if self == .inputMonitoring { model.requestListen() } else { model.requestAccessibility() }
+        if self == .inputMonitoring {
+            model.requestListen()
+        } else {
+            model.requestAccessibility()
+        }
     }
 }
 
@@ -66,7 +84,7 @@ struct PermissionChecklist: View {
                 Text(kind.title).font(.headline)
                 Text(kind.explanation).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if kind == .inputMonitoring && canRequest && !status.isAvailable {
+                if kind == .inputMonitoring, canRequest, !status.isAvailable {
                     Text(L10n.tr("macOS 可能要求重新打开应用。"))
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -115,7 +133,7 @@ struct PermissionStepView: View {
                 Text(L10n.tr("在系统设置中开启权限，然后返回此处检查。"))
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-            } else if kind == .accessibility && model.shortcutsNeedRestart {
+            } else if kind == .accessibility, model.shortcutsNeedRestart {
                 Text(L10n.tr("请退出并重新打开无限遥控器，以启用快捷键。"))
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -134,36 +152,68 @@ struct PermissionStepView: View {
     }
 }
 
-enum SetupStage: Int, CaseIterable {
+enum SetupStage: Int {
     // Existing raw values are persisted in UserDefaults.
     case welcome = 0
-    case voiceDriver = 4
     case remote = 1
     case permissions = 2
     case ready = 3
+    case voiceDriver = 4
 
-    var position: Int { Self.allCases.firstIndex(of: self)! }
+    static let buttonSteps: [Self] = [.remote, .permissions, .ready]
 
-    func adjacent(_ offset: Int) -> Self? {
-        let index = position + offset
-        return Self.allCases.indices.contains(index) ? Self.allCases[index] : nil
+    var position: Int? {
+        Self.buttonSteps.firstIndex(of: self).map { $0 + 1 }
+    }
+
+    var previous: Self? {
+        switch self {
+        case .welcome, .remote, .voiceDriver: nil
+        case .permissions: .remote
+        case .ready: .permissions
+        }
+    }
+
+    func next(using readiness: SetupReadiness) -> Self? {
+        switch self {
+        case .welcome: return .remote
+        case .remote: return .permissions
+        case .permissions: return .ready
+        case .ready: return nil
+        case .voiceDriver:
+            // Older guides could be at the driver installer before a model was even paired.
+            guard readiness.connected else { return .remote }
+            guard readiness.canTestButtons else { return .permissions }
+            return readiness.canFinish ? nil : .ready
+        }
+    }
+
+    func canAdvance(using readiness: SetupReadiness) -> Bool {
+        switch self {
+        case .welcome, .voiceDriver: true
+        case .remote: readiness.connected
+        case .permissions: readiness.canTestButtons
+        case .ready: readiness.canFinish
+        }
     }
 
     var title: String {
         switch self {
         case .welcome: L10n.tr("无限遥控器")
-        case .voiceDriver: L10n.tr("安装遥控器语音驱动")
-        case .remote: L10n.tr("连接遥控器")
+        case .voiceDriver: L10n.tr("设置遥控器麦克风")
+        case .remote: L10n.tr("选择并连接遥控器")
         case .permissions: L10n.tr("允许应用读取按键和执行动作")
-        case .ready: L10n.tr("完成设置")
+        case .ready: L10n.tr("测试实体按键")
         }
     }
 
     func restored(hasModel: Bool, readiness: SetupReadiness) -> Self {
-        if self == .welcome || self == .voiceDriver { return self }
+        if self == .welcome || self == .voiceDriver {
+            return self
+        }
         guard hasModel else { return .remote }
         if self == .permissions || self == .ready {
-            return readiness.canFinish ? .ready : .permissions
+            return readiness.canTestButtons ? .ready : .permissions
         }
         return self
     }
@@ -175,10 +225,23 @@ struct SetupReadiness: Equatable {
     let accessibility: Bool
     let canPostShortcuts: Bool
     let listening: Bool
+    let verifiedInput: Bool
 
-    var hasPermissions: Bool { inputMonitoring && accessibility }
-    var needsSeparateInputAuthorization: Bool { accessibility && !inputMonitoring }
-    var canFinish: Bool { connected && hasPermissions && canPostShortcuts && listening }
+    var hasPermissions: Bool {
+        inputMonitoring && accessibility
+    }
+
+    var needsSeparateInputAuthorization: Bool {
+        accessibility && !inputMonitoring
+    }
+
+    var canTestButtons: Bool {
+        connected && hasPermissions && canPostShortcuts && listening
+    }
+
+    var canFinish: Bool {
+        canTestButtons && verifiedInput
+    }
 
     @MainActor init(model: RemoteModel) {
         connected = model.connected && model.readiness != .ambiguous
@@ -186,6 +249,7 @@ struct SetupReadiness: Equatable {
         accessibility = model.canUseAccessibility
         canPostShortcuts = model.canPost
         listening = model.canReadKeys
+        verifiedInput = model.hasVerifiedInput
     }
 }
 
@@ -208,11 +272,13 @@ enum SetupStartup {
         defaults.set(Progress.inProgress.rawValue, forKey: progressKey)
     }
 
-    static func stage(in defaults: UserDefaults, hasModel: Bool) -> SetupStage {
-        guard defaults.string(forKey: progressKey) == Progress.inProgress.rawValue else { return .welcome }
-        if let saved = defaults.object(forKey: stageKey) as? Int, let stage = SetupStage(rawValue: saved) { return stage }
-        // Resume old in-progress guides that already added a model.
-        return hasModel ? .remote : .welcome
+    static func stage(in defaults: UserDefaults) -> SetupStage {
+        guard defaults.string(forKey: progressKey) == Progress.inProgress.rawValue else { return .remote }
+        if let saved = defaults.object(forKey: stageKey) as? Int,
+           let stage = SetupStage(rawValue: saved) {
+            return stage
+        }
+        return .remote
     }
 
     static func save(_ stage: SetupStage, in defaults: UserDefaults) {
@@ -232,13 +298,17 @@ struct SetupDevicePicker: View {
     var body: some View {
         Picker(L10n.tr("选择遥控器"), selection: Binding(
             get: { model.connectedDevice.flatMap { model.devicesForSelectedModel.contains($0) ? $0 : nil } },
-            set: { if let id = $0 { model.selectDevice(id) } }
+            set: {
+                if let id = $0 {
+                    model.selectDevice(id)
+                }
+            }
         )) {
             if model.connectedDevice == nil || model.connectedDevice.map(model.ambiguousDevices.contains) == true {
                 Text(L10n.tr("选择遥控器")).tag(nil as DeviceID?)
             }
             ForEach(model.devicesForSelectedModel, id: \.self) { id in
-                Text([id.name, id.serial].compactMap { $0 }.joined(separator: " · ")).tag(Optional(id))
+                Text([id.name, id.serial].compactMap(\.self).joined(separator: " · ")).tag(Optional(id))
             }
         }
         .labelsHidden().frame(maxWidth: 225)

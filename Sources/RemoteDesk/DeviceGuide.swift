@@ -6,11 +6,19 @@ struct DeviceArtworkGuide: View {
     let locateKey: (String) -> Void
 
     private var selectedKey: String? {
-        if case let .key(id) = selection { id } else { nil }
+        if case let .key(id) = selection {
+            id
+        } else {
+            nil
+        }
     }
 
     private var selectedCapability: String? {
-        if case let .capability(id) = selection { id } else { nil }
+        if case let .capability(id) = selection {
+            id
+        } else {
+            nil
+        }
     }
 
     var body: some View {
@@ -19,16 +27,22 @@ struct DeviceArtworkGuide: View {
             let layout = DeviceGuideLayout(definition: definition, viewport: geometry.size)
             ScrollView {
                 ZStack(alignment: .topLeading) {
-                    RemoteArtwork(definition: definition, highlight: { key in
-                        if let press = model.hardwarePress, press.key == key {
-                            return press.phase.indicatorColor.opacity(0.55)
-                        }
-                        return selectedKey == key ? Color.accentColor.opacity(0.32) : .clear
-                    }, help: { L10n.format("%@ · 定位", $0.name) }, activate: { activate(.key($0)) },
-                        selectedKey: selectedKey, selectedCapability: selectedCapability,
-                        inspectCapability: { activate(.capability($0)) })
-                        .frame(width: layout.artwork.width, height: layout.artwork.height)
-                        .position(x: layout.artwork.midX, y: layout.artwork.midY)
+                    RemoteArtwork(
+                        definition: definition,
+                        highlight: { key in
+                            if let press = model.hardwarePress, press.key == key {
+                                return press.phase.indicatorColor.opacity(0.55)
+                            }
+                            return selectedKey == key ? Color.accentColor.opacity(0.32) : .clear
+                        },
+                        help: { L10n.format("%@ · 定位", $0.name) },
+                        activate: { activate(.key($0)) },
+                        selectedKey: selectedKey,
+                        selectedCapability: selectedCapability,
+                        inspectCapability: { activate(.capability($0)) }
+                    )
+                    .frame(width: layout.artwork.width, height: layout.artwork.height)
+                    .position(x: layout.artwork.midX, y: layout.artwork.midY)
 
                     DeviceGuideLeaders(callouts: layout.callouts, selection: selection)
                         .allowsHitTesting(false)
@@ -66,21 +80,53 @@ struct DeviceArtworkGuide: View {
                 .padding(.horizontal, 8)
                 .frame(width: callout.label.width, height: callout.label.height, alignment: .leading)
                 .foregroundStyle(selected ? Color.accentColor : Color.primary)
-                .background(selected ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor), in: shape)
-                .overlay { shape.strokeBorder(selected ? Color.accentColor.opacity(0.27) : Color.primary.opacity(0.10)) }
+                .background(
+                    selected ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor),
+                    in: shape
+                )
+                .overlay {
+                    shape.strokeBorder(selected ? Color.accentColor.opacity(0.27) : Color.primary.opacity(0.10))
+                }
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .help(annotation.name)
         .popover(isPresented: Binding(
-            get: { if case .capability = annotation.id { selected } else { false } },
-            set: { if !$0 && selection == annotation.id { selection = nil } }
+            get: {
+                if case .capability = annotation.id {
+                    selected
+                } else {
+                    false
+                }
+            },
+            set: {
+                if !$0, selection == annotation.id {
+                    selection = nil
+                }
+            }
         )) {
             if case let .capability(id) = annotation.id,
-               let capability = model.remoteDefinition.manifest.capabilities.first(where: { $0.id == id }) {
+               let capability = model.deviceCapabilities.first(where: { $0.id == id }) {
                 DeviceCapabilityDetails(capabilities: [capability])
             }
+        }
+    }
+}
+
+extension RemoteModel {
+    var deviceCapabilities: [RemoteDefinition.Capability] {
+        remoteDefinition.manifest.capabilities.map { capability in
+            guard capability.id == "microphone", showsRemoteMicrophoneStatus else { return capability }
+            // Older Xiaomi packages describe the hardware as unsupported, even on a capable host.
+            let description = capability.supportedSince == nil && remoteDefinition.id == RemoteDefinition.xiaomiID
+                ? LocalizedText(L10n.tr("机身麦克风使用条件"))
+                : capability.localizedDescription
+            return RemoteDefinition.Capability(
+                id: capability.id, localizedName: capability.localizedName, symbol: capability.symbol,
+                localizedDescription: description, localizedStatus: LocalizedText(remoteMicrophoneStatus),
+                supportedSince: capability.supportedSince
+            )
         }
     }
 }
@@ -103,12 +149,19 @@ private struct DeviceGuideLeaders: View {
     private func draw(_ callout: DeviceGuideLayout.Callout, selected: Bool, in context: GraphicsContext) {
         let color = selected ? Color.accentColor : Color.secondary.opacity(0.72)
         let line = Path { path in path.addLines(callout.leader) }
-        context.stroke(line, with: .color(color),
-                       style: StrokeStyle(lineWidth: selected ? 1.4 : 0.85, lineCap: .round, lineJoin: .round))
+        context.stroke(
+            line,
+            with: .color(color),
+            style: StrokeStyle(lineWidth: selected ? 1.4 : 0.85, lineCap: .round, lineJoin: .round)
+        )
         let anchor = callout.annotation.anchor
         let radius: CGFloat = selected ? 2.5 : 2
-        let dot = Path(ellipseIn: CGRect(x: anchor.x - radius, y: anchor.y - radius,
-                                         width: radius * 2, height: radius * 2))
+        let dot = Path(ellipseIn: CGRect(
+            x: anchor.x - radius,
+            y: anchor.y - radius,
+            width: radius * 2,
+            height: radius * 2
+        ))
         context.fill(dot, with: .color(selected ? color : Color(nsColor: .controlBackgroundColor)))
         context.stroke(dot, with: .color(color), lineWidth: 0.8)
     }

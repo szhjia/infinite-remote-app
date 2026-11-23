@@ -34,6 +34,7 @@ description: 为 Infinite Remote macOS App 重新打包、签名、提交 Apple 
 - 待 Release 附件已公开且下载校验通过，把生成的 XML 原样复制到独立官网仓库的 `public/appcast.xml`。官网发布后核对线上清单和本地字节一致，再用低一个构建号的、已接入 Sparkle 的安装副本走一次检查、下载、安装、重启。核对新构建号、按键映射、辅助功能及输入监控授权。首个内置 Sparkle 的版本由旧版用户手动覆盖安装。
 - 如需删除 Releases，先列出确切目标和附件；按授权删除指定 Release，并查询 GitHub API 验证剩余已发布条目。是否保留备份以用户指示为准，不把删除 Release 当成删除标签。
 - 官网 `website/src/lib/release.ts` 单独维护版本、构建号与资产 URL。先保证新附件公开可下载，再按授权更新部署；从公开官网走一遍下载链接。若旧链接已失效且官网未更新，单独报告。
+- 官网的 `npm test` 和 `npm run build` 校验 Sparkle 签名，并比对下载版本、构建号和 DMG 地址。Pages 部署前会再次下载并验签线上更新源，候选构建号低于线上最高构建号时会停止部署。
 - 每次交付总结注明源码 SHA（以及是否包含未提交改动）、版本/构建号/架构、最终文件和 SHA-256、公证提交 ID 与结果、首次打开与公开下载的实测结果。遇到可复用的新差异，把有效修正补进本技能，不记录凭证、临时路径或一时的发布状态。
 
 Apple 参考：[公证要求](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)、[公证流程和票据装订](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)、[分发打包和验证](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)。

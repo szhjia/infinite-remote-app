@@ -11,7 +11,7 @@
 	<key>CFBundleIconFile</key>
 	<string>RemoteDesk.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.xahecktech.infinite-remote-desk</string>
+	<string>com.xahacktech.infinite-remote</string>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>en</string>

@@ -6,10 +6,18 @@ import RemoteCore
 
 @MainActor
 enum VideoNavigation {
-    private static let titleBrowser = TitleBrowser()
+    private static let titleBrowser = VideoTitleBrowser()
+
+    struct PageContent {
+        let page: BuiltinAppMapping.Page
+        let webArea: AXUIElement?
+        let address: String
+    }
 
     static func resetBrowse(unlessIn context: ForegroundContext? = nil) {
-        if !titleBrowser.isActive(in: context) { titleBrowser.reset() }
+        if !titleBrowser.isActive(in: context) {
+            titleBrowser.reset()
+        }
     }
 
     enum Failure: LocalizedError {
@@ -29,8 +37,7 @@ enum VideoNavigation {
         pageContent(in: context, among: pages)?.page
     }
 
-    static func pageContent(in context: ForegroundContext?, among pages: [BuiltinAppMapping.Page])
-        -> (page: BuiltinAppMapping.Page, webArea: AXUIElement?, address: String)? {
+    static func pageContent(in context: ForegroundContext?, among pages: [BuiltinAppMapping.Page]) -> PageContent? {
         guard !pages.isEmpty, let window = context?.window else { return nil }
         var queue = [window]
         var index = 0
@@ -41,7 +48,9 @@ enum VideoNavigation {
             if Accessibility.string(element, kAXRoleAttribute) == "AXWebArea" {
                 if let url = url(of: element), url.absoluteString != "about:blank" {
                     hasWebAddress = true
-                    if let page = pages.first(where: { $0.matches(url) }) { return (page, element, url.absoluteString) }
+                    if let page = pages.first(where: { $0.matches(url) }) {
+                        return PageContent(page: page, webArea: element, address: url.absoluteString)
+                    }
                 }
                 // Nested frame URLs must not select a window's mapping.
                 continue
@@ -52,67 +61,97 @@ enum VideoNavigation {
         // focus enters the web view. Never replace a known, unmatched URL.
         guard !hasWebAddress, let title = Accessibility.string(window, kAXTitleAttribute),
               let page = pages.first(where: { $0.matchesWindowTitle(title) }) else { return nil }
-        return (page, nil, title)
+        return PageContent(page: page, webArea: nil, address: title)
     }
 
-    static func run(_ command: VideoNavigationCommand, in context: ForegroundContext,
-                    current: () -> ForegroundContext?) async throws {
+    static func run(
+        _ command: VideoNavigationCommand,
+        in context: ForegroundContext,
+        current: () -> ForegroundContext?
+    ) async throws {
         guard context.sameRoute(as: current()),
               let mapping = BuiltinAppMapping.all.first(where: { $0.target.bundleID == context.bundleID }),
               let content = pageContent(in: context, among: mapping.pages),
-              content.page.actions.values.contains(.videoNavigation(command)) else { throw AgentRunner.Failure.focusChanged }
-        let page = content.page
-        if page.browsesContent {
-            switch command {
-            case .nextTitle, .previousTitle, .openTitle:
-                var webArea = content.webArea
-                if webArea == nil, context.bundleID == BuiltinAppMapping.youkuBundleID, command != .openTitle {
-                    // A cold homepage may need one key before exposing its web view.
-                    try AgentRunner.post(keyCode: UInt16(kVK_Tab), flags: [], pid: context.pid)
-                    for _ in 0..<5 {
-                        try await Task.sleep(for: .milliseconds(60))
-                        guard context.sameRoute(as: current()) else { throw AgentRunner.Failure.focusChanged }
-                        webArea = pageContent(in: context, among: mapping.pages)?.webArea
-                        if webArea != nil { break }
-                    }
-                }
-                guard let webArea else { throw Failure.noTitle }
-                try await titleBrowser.run(command, page: page, webArea: webArea, context: context, current: current)
-                return
-            default: break
-            }
+              content.page.actions.values.contains(.videoNavigation(command)) else {
+            throw AgentRunner.Failure.focusChanged
         }
         switch command {
-        case .nextEpisode, .previousEpisode:
-            let offset = command == .nextEpisode ? 1 : -1
-            if let pattern = page.episodeLinkNamePattern, let webArea = content.webArea {
-                try switchEpisode(byName: pattern, offset: offset, in: context,
-                                  webArea: webArea, current: current)
-                return
-            }
-            guard let webArea = content.webArea else { throw Failure.noEpisode }
-            guard let episode = adjacentEpisode(in: webArea, offset: offset) else {
-                if command == .nextEpisode {
-                    try AgentRunner.post(keyCode: UInt16(kVK_RightArrow), flags: .maskAlternate, pid: context.pid)
-                    return
-                }
-                throw Failure.noEpisode
-            }
-            guard context.sameRoute(as: current()),
-                  activate(episode, in: webArea) else { throw Failure.noEpisode }
-        case .fullScreen:
-            guard let window = context.window else { throw Failure.noFullScreen }
-            if Accessibility.value(window, "AXFullScreen") as? Bool == true {
-                let result = AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse)
-                if result != .success { try AgentRunner.post(keyCode: UInt16(kVK_Escape), flags: [], pid: context.pid) }
-            } else if let button = Accessibility.element(window, "AXFullScreenButton"),
-                      Accessibility.press(button) {
-                return
-            } else if AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanTrue) != .success {
-                throw Failure.noFullScreen
-            }
         case .openTitle, .nextTitle, .previousTitle:
-            throw Failure.noTitle
+            guard content.page.browsesContent else { throw Failure.noTitle }
+            let webArea = try await titleWebArea(
+                for: command,
+                content: content,
+                pages: mapping.pages,
+                context: context,
+                current: current
+            )
+            try await titleBrowser.run(
+                command,
+                page: content.page,
+                webArea: webArea,
+                context: context,
+                current: current
+            )
+        case .nextEpisode, .previousEpisode:
+            try switchEpisode(offset: command == .nextEpisode ? 1 : -1, content: content, in: context, current: current)
+        case .fullScreen:
+            try toggleFullScreen(in: context)
+        }
+    }
+
+    private static func titleWebArea(
+        for command: VideoNavigationCommand,
+        content: PageContent,
+        pages: [BuiltinAppMapping.Page],
+        context: ForegroundContext,
+        current: () -> ForegroundContext?
+    ) async throws -> AXUIElement {
+        if let webArea = content.webArea {
+            return webArea
+        }
+        guard context.bundleID == BuiltinAppMapping.youkuBundleID, command != .openTitle else { throw Failure.noTitle }
+        // A cold homepage may need one key before exposing its web view.
+        try AgentRunner.post(keyCode: UInt16(kVK_Tab), flags: [], pid: context.pid)
+        for _ in 0 ..< 5 {
+            try await Task.sleep(for: .milliseconds(60))
+            guard context.sameRoute(as: current()) else { throw AgentRunner.Failure.focusChanged }
+            if let webArea = pageContent(in: context, among: pages)?.webArea {
+                return webArea
+            }
+        }
+        throw Failure.noTitle
+    }
+
+    private static func switchEpisode(
+        offset: Int,
+        content: PageContent,
+        in context: ForegroundContext,
+        current: () -> ForegroundContext?
+    ) throws {
+        guard let webArea = content.webArea else { throw Failure.noEpisode }
+        if let pattern = content.page.episodeLinkNamePattern {
+            try switchEpisode(byName: pattern, offset: offset, in: context, webArea: webArea, current: current)
+            return
+        }
+        guard let episode = adjacentEpisode(in: webArea, offset: offset) else {
+            guard offset > 0 else { throw Failure.noEpisode }
+            try AgentRunner.post(keyCode: UInt16(kVK_RightArrow), flags: .maskAlternate, pid: context.pid)
+            return
+        }
+        guard context.sameRoute(as: current()), activate(episode, in: webArea) else { throw Failure.noEpisode }
+    }
+
+    private static func toggleFullScreen(in context: ForegroundContext) throws {
+        guard let window = context.window else { throw Failure.noFullScreen }
+        if Accessibility.value(window, "AXFullScreen") as? Bool == true {
+            let result = AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse)
+            if result != .success {
+                try AgentRunner.post(keyCode: UInt16(kVK_Escape), flags: [], pid: context.pid)
+            }
+        } else if let button = Accessibility.element(window, "AXFullScreenButton"), Accessibility.press(button) {
+            return
+        } else if AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanTrue) != .success {
+            throw Failure.noFullScreen
         }
     }
 
@@ -120,8 +159,13 @@ enum VideoNavigation {
     /// and the active episode only in the window title. Switching means activating the
     /// link with the adjacent number, which survives layout churn that breaks the
     /// legacy 选集-panel text parsing below.
-    private static func switchEpisode(byName pattern: String, offset: Int, in context: ForegroundContext,
-                                      webArea: AXUIElement, current: () -> ForegroundContext?) throws {
+    private static func switchEpisode(
+        byName pattern: String,
+        offset: Int,
+        in context: ForegroundContext,
+        webArea: AXUIElement,
+        current: () -> ForegroundContext?
+    ) throws {
         guard let window = context.window,
               let title = Accessibility.string(window, kAXTitleAttribute),
               let active = EpisodePicker.episodeNumber(in: title, pattern: pattern) else { throw Failure.noEpisode }
@@ -130,7 +174,7 @@ enum VideoNavigation {
         var pending = Array(Accessibility.children(webArea).prefix(80).reversed())
         var seen: Set<Int> = []
         var targetElement: AXUIElement?
-        for _ in 0..<420 {
+        for _ in 0 ..< 420 {
             guard let element = pending.popLast() else { break }
             let role = Accessibility.string(element, kAXRoleAttribute)
             if role == "AXLink" {
@@ -145,8 +189,8 @@ enum VideoNavigation {
             guard role != kAXStaticTextRole, role != kAXImageRole, role != "AXHeading" else { continue }
             pending.append(contentsOf: Accessibility.children(element).prefix(80).reversed())
         }
-        guard let targetElement else { throw Failure.noEpisode }
-        guard context.sameRoute(as: current()), activate(targetElement, in: webArea) else { throw Failure.noEpisode }
+        guard let targetElement, context.sameRoute(as: current()),
+              activate(targetElement, in: webArea) else { throw Failure.noEpisode }
     }
 
     private static func adjacentEpisode(in webArea: AXUIElement, offset: Int) -> AXUIElement? {
@@ -155,7 +199,7 @@ enum VideoNavigation {
         var active: Int?
         var foundPanel = false
         var numbers: [Int: AXUIElement] = [:]
-        for _ in 0..<180 {
+        for _ in 0 ..< 180 {
             guard let element = pending.popLast() else { break }
             let role = Accessibility.string(element, kAXRoleAttribute)
             if role != kAXStaticTextRole {
@@ -169,7 +213,9 @@ enum VideoNavigation {
             if text == "选集" {
                 foundPanel = true
             } else if foundPanel, let number = Int(text) {
-                if let max = numbers.keys.max(), number != max + 1 { break }
+                if let max = numbers.keys.max(), number != max + 1 {
+                    break
+                }
                 numbers[number] = element
             } else if foundPanel, !numbers.isEmpty {
                 break
@@ -179,33 +225,43 @@ enum VideoNavigation {
         return numbers[active + offset]
     }
 
-    private static func label(of element: AXUIElement) -> String {
+    static func label(of element: AXUIElement) -> String {
         (Accessibility.string(element, kAXValueAttribute)
             ?? Accessibility.string(element, kAXTitleAttribute)
             ?? Accessibility.string(element, kAXDescriptionAttribute) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func activate(_ target: AXUIElement, in webArea: AXUIElement) -> Bool {
+    static func activate(_ target: AXUIElement, in webArea: AXUIElement) -> Bool {
         let result = AXUIElementPerformAction(target, kAXPressAction as CFString)
-        if result == .success { return true }
+        if result == .success {
+            return true
+        }
         // A timed-out press may already have opened the video.
-        guard result == .actionUnsupported || result == .notImplemented else { return false }
-        guard let frame = Accessibility.frame(target), let viewport = Accessibility.frame(webArea),
+        guard result == .actionUnsupported || result == .notImplemented,
+              let frame = Accessibility.frame(target), let viewport = Accessibility.frame(webArea),
               viewport.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return false }
         let point = CGPoint(x: frame.midX, y: frame.midY)
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
-                == .success else { return false }
-        for _ in 0..<6 {
+            == .success else { return false }
+        for _ in 0 ..< 6 {
             guard let element = hit else { return false }
             if CFEqual(element, target) {
-                guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
-                                         mouseCursorPosition: point, mouseButton: .left),
-                      let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
-                                       mouseCursorPosition: point, mouseButton: .left) else { return false }
-                AgentRunner.postRemoteEvent(down, pid: nil)
-                AgentRunner.postRemoteEvent(up, pid: nil)
+                guard let mouseDown = CGEvent(
+                          mouseEventSource: nil,
+                          mouseType: .leftMouseDown,
+                          mouseCursorPosition: point,
+                          mouseButton: .left
+                      ),
+                      let mouseUp = CGEvent(
+                          mouseEventSource: nil,
+                          mouseType: .leftMouseUp,
+                          mouseCursorPosition: point,
+                          mouseButton: .left
+                      ) else { return false }
+                AgentRunner.postRemoteEvent(mouseDown, pid: nil)
+                AgentRunner.postRemoteEvent(mouseUp, pid: nil)
                 return true
             }
             hit = Accessibility.element(element, kAXParentAttribute)
@@ -213,192 +269,8 @@ enum VideoNavigation {
         return false
     }
 
-    private static func url(of element: AXUIElement) -> URL? {
+    static func url(of element: AXUIElement) -> URL? {
         let value = Accessibility.value(element, kAXURLAttribute)
         return (value as? URL) ?? (value as? String).flatMap(URL.init(string:))
-    }
-
-    @MainActor
-    private final class TitleBrowser {
-        private struct Card {
-            let element: AXUIElement
-            let frame: CGRect
-            let url: URL?
-            let name: String
-        }
-
-        private var selected: Card?
-        private var owner: ForegroundContext?
-        private var outline: NSPanel?
-        private var inputMonitor: Any?
-
-        func isActive(in context: ForegroundContext?) -> Bool {
-            owner?.sameRoute(as: context) == true
-        }
-
-        func reset() {
-            selected = nil
-            owner = nil
-            outline?.orderOut(nil)
-            if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
-            inputMonitor = nil
-        }
-
-        func run(_ command: VideoNavigationCommand, page: BuiltinAppMapping.Page, webArea: AXUIElement,
-                 context: ForegroundContext, current: () -> ForegroundContext?) async throws {
-            if owner?.sameRoute(as: context) != true { reset() }
-            guard let window = context.window, let windowFrame = Accessibility.frame(window),
-                  let webFrame = Accessibility.frame(webArea) else { reset(); throw Failure.noTitle }
-            let viewport = windowFrame.intersection(webFrame)
-            var cards = visibleTitles(page: page, webArea: webArea, viewport: viewport)
-            if cards.isEmpty, command != .openTitle {
-                for _ in 0..<2 {
-                    guard context.sameRoute(as: current()) else { reset(); throw AgentRunner.Failure.focusChanged }
-                    guard scrollContentDown(in: viewport) else { break }
-                    try await Task.sleep(for: .milliseconds(260))
-                    cards = visibleTitles(page: page, webArea: webArea, viewport: viewport)
-                    if !cards.isEmpty { break }
-                }
-            }
-            guard context.sameRoute(as: current()) else { reset(); throw AgentRunner.Failure.focusChanged }
-            // Track the selection by name first: carousel rotation replaces the AX elements
-            // of an unchanged card, so element identity alone loses the selection.
-            let active = selected.flatMap { selection in
-                cards.firstIndex { $0.name == selection.name && $0.url == selection.url }
-                    ?? cards.firstIndex { CFEqual($0.element, selection.element) }
-            }
-            if command == .openTitle {
-                guard let active else { reset(); throw Failure.noTitle }
-                let element = cards[active].element
-                reset()
-                guard VideoNavigation.activate(element, in: webArea)
-                else { throw Failure.cannotOpenTitle }
-                return
-            }
-            guard !cards.isEmpty else { reset(); throw Failure.noTitle }
-            let forward = command == .nextTitle
-            let index = active.map { ($0 + (forward ? 1 : cards.count - 1)) % cards.count }
-                ?? (forward ? 0 : cards.count - 1)
-            let card = cards[index]
-            selected = card
-            owner = context
-            showOutline(around: card.frame)
-            if inputMonitor == nil {
-                inputMonitor = NSEvent.addGlobalMonitorForEvents(
-                    matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
-                ) { [weak self] event in
-                    guard !AgentRunner.isRemoteEvent(event.cgEvent) else { return }
-                    self?.reset()
-                }
-            }
-        }
-
-        private func visibleTitles(page: BuiltinAppMapping.Page, webArea: AXUIElement, viewport: CGRect)
-            -> [Card] {
-            if let include = page.videoLinkNamePattern {
-                return semanticVisibleTitles(include: include, exclude: page.videoLinkExcludePattern,
-                                             webArea: webArea, viewport: viewport)
-            }
-            return linkedTitles(page: page, webArea: webArea, viewport: viewport)
-        }
-
-        /// Discovers cards through the semantic names Chromium already exposes
-        /// ("独播 剧・30集全 嫁金钗", "广告 …"), ignoring DOM shape and URL shape.
-        private func semanticVisibleTitles(include: String, exclude: String?, webArea: AXUIElement,
-                                           viewport: CGRect) -> [Card] {
-            var pending = Array(Accessibility.children(webArea).prefix(100).reversed())
-            var cards: [Card] = []
-            var seen: Set<String> = []
-            for _ in 0..<420 {
-                guard let element = pending.popLast() else { break }
-                let role = Accessibility.string(element, kAXRoleAttribute)
-                if role == "AXLink" {
-                    let name = VideoNavigation.label(of: element)
-                    guard !name.isEmpty,
-                          CardCatalog.isCard(name: name, include: include, exclude: exclude),
-                          let frame = Accessibility.frame(element),
-                          viewport.contains(CGPoint(x: frame.midX, y: frame.midY)) else { continue }
-                    let visible = frame.intersection(viewport)
-                    guard visible.width >= 24, visible.height >= 16 else { continue }
-                    let url = VideoNavigation.url(of: element)
-                    guard seen.insert(CardCatalog.dedupKey(name: name, url: url)).inserted else { continue }
-                    cards.append(Card(element: element, frame: visible, url: url, name: name))
-                    continue
-                }
-                guard role != kAXStaticTextRole, role != kAXImageRole, role != "AXHeading" else { continue }
-                pending.append(contentsOf: Accessibility.children(element).prefix(100).reversed())
-            }
-            return cards
-        }
-
-        private func linkedTitles(page: BuiltinAppMapping.Page, webArea: AXUIElement, viewport: CGRect)
-            -> [Card] {
-            var pending = Accessibility.children(webArea).prefix(100).reversed().map {
-                (element: $0, inVideoList: page.videoLinkHost != "v.youku.com")
-            }
-            var cards: [Card] = []
-            for _ in 0..<420 {
-                guard let (element, inVideoList) = pending.popLast() else { break }
-                let role = Accessibility.string(element, kAXRoleAttribute)
-                if inVideoList, role == "AXLink", let url = VideoNavigation.url(of: element), page.isVideoLink(url),
-                   let frame = Accessibility.frame(element), viewport.contains(CGPoint(x: frame.midX, y: frame.midY)) {
-                    let visible = frame.intersection(viewport)
-                    if visible.width >= 24, visible.height >= 16,
-                       !cards.contains(where: { $0.frame == visible || $0.url == url }) {
-                        cards.append(Card(element: element, frame: visible, url: url,
-                                          name: Accessibility.string(element, kAXDescriptionAttribute) ?? ""))
-                    }
-                    continue
-                }
-                guard role != kAXStaticTextRole, role != kAXImageRole, role != "AXLink", role != "AXHeading" else { continue }
-                // Youku's carousel also links to videos. Its cards sit outside the
-                // titled lists, whose heading and card container are siblings.
-                var afterHeading = inVideoList
-                let children = Accessibility.children(element).prefix(100).compactMap { child in
-                    if Accessibility.string(child, kAXRoleAttribute) == "AXHeading" {
-                        afterHeading = true
-                        return nil as (element: AXUIElement, inVideoList: Bool)?
-                    }
-                    return (element: child, inVideoList: afterHeading)
-                }
-                pending.append(contentsOf: children.reversed())
-            }
-            return cards
-        }
-
-        private func scrollContentDown(in viewport: CGRect) -> Bool {
-            guard !viewport.isEmpty, viewport.height.isFinite,
-                  let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                      wheel1: -Int32(min(viewport.height * 0.65, 800)), wheel2: 0, wheel3: 0)
-            else { return false }
-            event.location = CGPoint(x: viewport.midX, y: viewport.midY)
-            AgentRunner.postRemoteEvent(event, pid: nil)
-            return true
-        }
-
-        private func showOutline(around frame: CGRect) {
-            guard let primary = NSScreen.screens.first else { return }
-            let panel = outline ?? NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                           backing: .buffered, defer: true)
-            if outline == nil {
-                panel.isReleasedWhenClosed = false
-                panel.hidesOnDeactivate = false
-                panel.ignoresMouseEvents = true
-                panel.isExcludedFromWindowsMenu = true
-                panel.isOpaque = false
-                panel.backgroundColor = .clear
-                panel.level = .floating
-                panel.hasShadow = false
-                panel.setAccessibilityElement(false)
-                panel.contentView?.wantsLayer = true
-                panel.contentView?.layer?.borderColor = NSColor.systemBlue.cgColor
-                panel.contentView?.layer?.borderWidth = 4
-                panel.contentView?.layer?.cornerRadius = 6
-                outline = panel
-            }
-            panel.setFrame(CGRect(x: frame.minX, y: primary.frame.maxY - frame.maxY,
-                                  width: frame.width, height: frame.height), display: true)
-            panel.orderFrontRegardless()
-        }
     }
 }

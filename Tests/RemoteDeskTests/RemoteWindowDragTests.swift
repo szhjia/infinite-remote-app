@@ -1,20 +1,30 @@
 import AppKit
+@testable import RemoteDesk
 import SwiftUI
 import Testing
-@testable import RemoteDesk
 
 @Test @MainActor
 func draggingDockedRemoteMovesBothWindows() throws {
     _ = NSApplication.shared
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let model = fixtureRemoteModel(hid: HIDMonitor(recoveryURL: directory.appending(path: "keyboard-capture.json")),
-                                   storeURL: directory.appending(path: "configuration.json"),
-                                   runAction: { _, _ in })
-    let workspace = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 400, height: 400),
-                             styleMask: [.titled], backing: .buffered, defer: false)
-    let remote = NSWindow(contentRect: NSRect(x: 500, y: 100, width: 160, height: LiveRemoteView.preferredHeight),
-                          styleMask: [.borderless], backing: .buffered, defer: false)
+    let model = fixtureRemoteModel(
+        hid: HIDMonitor(recoveryURL: directory.appending(path: "keyboard-capture.json")),
+        storeURL: directory.appending(path: "configuration.json"),
+        runAction: { _, _ in }
+    )
+    let workspace = NSWindow(
+        contentRect: NSRect(x: 100, y: 100, width: 400, height: 400),
+        styleMask: [.titled],
+        backing: .buffered,
+        defer: false
+    )
+    let remote = NSWindow(
+        contentRect: NSRect(x: 500, y: 100, width: 160, height: LiveRemoteView.preferredHeight),
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: false
+    )
     workspace.isReleasedWhenClosed = false
     remote.isReleasedWhenClosed = false
     defer {

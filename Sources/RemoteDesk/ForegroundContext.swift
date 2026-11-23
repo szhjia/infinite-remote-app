@@ -71,7 +71,8 @@ struct ForegroundContext {
         }
         guard windows.count == 1, let window = windows.first,
               let title = Accessibility.string(window, kAXTitleAttribute),
-              let mapping = BuiltinAppMapping.all.first(where: { $0.target.bundleID == BuiltinAppMapping.youkuBundleID }),
+              let mapping = BuiltinAppMapping.all
+                  .first(where: { $0.target.bundleID == BuiltinAppMapping.youkuBundleID }),
               mapping.pages.contains(where: { $0.matchesWindowTitle(title) }) else { return nil }
         return window
     }
@@ -124,9 +125,12 @@ final class ForegroundObserver {
             MainActor.assumeIsolated { owner.changed() }
         }, &observer)
         guard result == .success, let observer,
-              AXObserverAddNotification(observer, AXUIElementCreateApplication(current.processIdentifier),
-                                        kAXFocusedWindowChangedNotification as CFString,
-                                        Unmanaged.passUnretained(self).toOpaque()) == .success else { return }
+              AXObserverAddNotification(
+                  observer,
+                  AXUIElementCreateApplication(current.processIdentifier),
+                  kAXFocusedWindowChangedNotification as CFString,
+                  Unmanaged.passUnretained(self).toOpaque()
+              ) == .success else { return }
         windowObserver = observer
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
     }
@@ -137,7 +141,9 @@ final class ForegroundObserver {
     }
 
     func stop() {
-        if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
+        if let activation {
+            NSWorkspace.shared.notificationCenter.removeObserver(activation)
+        }
         activation = nil
         if let windowObserver {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(windowObserver), .commonModes)

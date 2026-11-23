@@ -44,8 +44,11 @@ struct WorkspaceSidebar: View {
                                 Spacer(minLength: 0)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                            .background(selected
-                                ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                            .background(
+                                selected
+                                    ? Color.accentColor.opacity(0.15) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 8)
+                            )
                             .contentShape(RoundedRectangle(cornerRadius: 8))
                         }
                         .buttonStyle(.plain)
@@ -77,8 +80,10 @@ struct WorkspaceSidebar: View {
         return Button { onNavigate(destination) } label: {
             Label(title, systemImage: symbol)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                .background(selected ? accent.opacity(0.12) : .clear,
-                            in: RoundedRectangle(cornerRadius: 8))
+                .background(
+                    selected ? accent.opacity(0.12) : .clear,
+                    in: RoundedRectangle(cornerRadius: 8)
+                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
