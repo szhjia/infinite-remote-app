@@ -64,3 +64,44 @@ func updatedHubMicrophoneGuidanceSurvivesInstallationAndUsesLocalReadiness() thr
     let nfc = try #require(model.remoteDefinition.manifest.capabilities.first { $0.id == "nfc" })
     #expect(model.deviceCapabilities.first { $0.id == "nfc" }?.statusText == nfc.statusText)
 }
+
+@Test @MainActor
+func hubAndAppEnforceSharedManifestCases() throws {
+    let fixture = try #require(Bundle.module.url(
+        forResource: "package-contract", withExtension: "json", subdirectory: "Fixtures"
+    ))
+    let exportedCases = ProcessInfo.processInfo.environment["REMOTE_HUB_CONTRACT_PATH"]
+        .map { URL(fileURLWithPath: $0) }
+    let fixtureData = try Data(contentsOf: fixture)
+    if let exportedCases {
+        #expect(try Data(contentsOf: exportedCases) == fixtureData, "Explicitly sync the Hub contract fixture")
+    }
+    let cases = try #require(JSONSerialization.jsonObject(with: fixtureData) as? [[String: Any]])
+    try #require(!cases.isEmpty)
+    let directory = try temporaryLibraryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let source = resourceFixture()
+    let candidate = directory.appending(path: source.lastPathComponent)
+    try FileManager.default.copyItem(at: source, to: candidate)
+    let manifestFile = candidate.appending(path: "manifest.json")
+    let original = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: manifestFile)) as? [String: Any])
+
+    for entry in cases {
+        let id = try #require(entry["id"] as? String)
+        let accepts = try #require(entry["accepts"] as? Bool)
+        var manifest = original.merging(entry["manifest"] as? [String: Any] ?? [:]) { _, updated in updated }
+        if let symbol = entry["capabilitySymbol"] as? String {
+            var capabilities = try #require(manifest["capabilities"] as? [[String: Any]])
+            try #require(!capabilities.isEmpty)
+            capabilities[0]["symbol"] = symbol
+            manifest["capabilities"] = capabilities
+        }
+        try JSONSerialization.data(withJSONObject: manifest).write(to: manifestFile, options: .atomic)
+        do {
+            _ = try RemoteDefinition.read(candidate)
+            #expect(accepts, "Unexpectedly accepted \(id)")
+        } catch {
+            #expect(!accepts, "Unexpectedly rejected \(id): \(error)")
+        }
+    }
+}

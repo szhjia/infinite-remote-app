@@ -56,6 +56,138 @@ func explicitSystemDictationBindingSurvivesDisabledDefaultAndReopen() throws {
 }
 
 @Test @MainActor
+func selectingDefaultVoiceRestoresRoutingAfterAnAppOverride() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    let model = fixture.model(in: folder)
+    let shortcut = KeyboardShortcut(keyCode: 40, modifiers: [.control, .option], keyName: "K")
+    model.setAction(.voiceShortcut(.macOS, shortcut), for: "voice")
+    try #require(model.saveConfigurationChanges(as: "Finder Dictation"))
+
+    model.useDefaultVoice()
+    #expect(model.editableVoiceDefaultSelected)
+    #expect(model.editableVoiceAction == .systemDictation)
+    try #require(model.saveConfigurationChanges())
+
+    let reopened = fixture.model(in: folder)
+    #expect(reopened.editableVoiceAction == .systemDictation)
+    #expect(reopened.runtimeAction("voice", context: fixture.focus) == .systemDictation)
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets == [fixture.focus.pid])
+}
+
+@Test @MainActor
+func selectingDefaultVoiceCanReplaceChatGPTsBuiltInDraft() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    fixture.focus = .init(bundleID: AppTarget.chatGPT.bundleID, pid: 14)
+    let model = fixture.model(in: folder)
+    model.selectEditingApp(.chatGPT)
+    #expect(model.runtimeAction("voice", context: fixture.focus) == .chatGPTDraft)
+
+    model.useDefaultVoice()
+    try #require(model.saveConfigurationChanges(as: "ChatGPT Dictation"))
+
+    let reopened = fixture.model(in: folder)
+    reopened.selectEditingApp(.chatGPT)
+    #expect(reopened.editableVoiceAction == .systemDictation)
+    #expect(reopened.runtimeAction("voice", context: fixture.focus) == .systemDictation)
+    #expect(!fixture.preservesNativeF5)
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets == [fixture.focus.pid])
+
+    let archiveURL = folder.appending(path: "dictation.json")
+    try ProfileArchive(#require(reopened.profile)).write(to: archiveURL)
+    try #require(try reopened.importProfile(
+        ProfileArchive.read(from: archiveURL),
+        as: "Imported",
+        discardingDraft: false
+    ))
+    let shortcut = KeyboardShortcut(keyCode: 40, modifiers: [.control, .option], keyName: "K")
+    try #require(reopened.setDefaultVoice(.voiceShortcut(.macOS, shortcut)))
+    #expect(reopened.editableVoiceAction == .voiceShortcut(.macOS, shortcut))
+    #expect(reopened.runtimeAction("voice", context: fixture.focus) == .voiceShortcut(.macOS, shortcut))
+}
+
+@Test(arguments: [false, true]) @MainActor
+func selectingDefaultVoicePersistsWhileChatGPTAlreadyUsesFallback(savedProfile: Bool) throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    fixture.focus = .init(bundleID: AppTarget.chatGPT.bundleID, pid: 14)
+    let model = fixture.model(in: folder)
+    model.selectEditingApp(.chatGPT)
+    if savedProfile {
+        model.setAction(.showDesktop, for: "back")
+        try #require(model.saveConfigurationChanges(as: "ChatGPT Shortcuts"))
+    }
+    let shortcut = KeyboardShortcut(keyCode: 40, modifiers: [.control, .option], keyName: "K")
+    let voice = AgentAction.voiceShortcut(.macOS, shortcut)
+    try #require(model.setDefaultVoice(voice))
+    #expect(model.editableVoiceAction == voice)
+    #expect(model.runtimeAction("voice", context: fixture.focus) == voice)
+    #expect(!model.editableVoiceDefaultSelected)
+
+    model.useDefaultVoice()
+    #expect(model.editableVoiceDefaultSelected)
+    try #require(model.saveConfigurationChanges(as: savedProfile ? nil : "ChatGPT Uses Model Voice"))
+
+    let reopened = fixture.model(in: folder)
+    reopened.selectEditingApp(.chatGPT)
+    #expect(reopened.profile?.usesModelDefaultVoice == true)
+    try #require(reopened.setDefaultVoice(.systemDictation))
+    #expect(reopened.editableVoiceDefaultSelected)
+    #expect(reopened.editableVoiceAction == .systemDictation)
+    #expect(reopened.runtimeAction("voice", context: fixture.focus) == .systemDictation)
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets == [fixture.focus.pid])
+}
+
+@Test @MainActor
+func explicitNoVoiceRemainsOffUntilDefaultVoiceIsSelected() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    let model = fixture.model(in: folder)
+    try #require(model.setDefaultVoice(nil))
+    model.setAction(nil, for: "voice")
+    try #require(model.saveConfigurationChanges(as: "Muted"))
+    try #require(model.setDefaultVoice(.systemDictation))
+
+    let reopened = fixture.model(in: folder)
+    #expect(!reopened.editableVoiceDefaultSelected)
+    #expect(reopened.editableVoiceAction == nil)
+    #expect(reopened.runtimeAction("voice", context: fixture.focus) == nil)
+    reopened.useDefaultVoice()
+    try #require(reopened.saveConfigurationChanges())
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets == [fixture.focus.pid])
+}
+
+@Test @MainActor
+func selectingDefaultVoicePreservesLegacyProfileMappings() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixture = RoutingFixture()
+    let model = fixture.model(in: folder)
+    let shortcut = KeyboardShortcut(keyCode: 40, modifiers: [.control, .option], keyName: "K")
+    let legacy = AgentProfile(name: "Legacy", target: .finder, actions: [
+        "voice": .voiceShortcut(.macOS, shortcut), "ok": .showDesktop
+    ], modelID: "xiaomi-2-pro")
+    try #require(model.importProfile(ProfileArchive(legacy), as: legacy.name, discardingDraft: false))
+    model.useDefaultVoice()
+    try #require(model.saveConfigurationChanges())
+
+    let reopened = fixture.model(in: folder)
+    #expect(reopened.profile?.overriddenSlots == nil)
+    #expect(reopened.profile?.actions == ["ok": .showDesktop])
+    fixture.tap(0x3E)
+    #expect(fixture.systemDictationTargets == [fixture.focus.pid])
+}
+
+@Test @MainActor
 func legacyClearedDefaultRemainsOffUntilSystemDictationIsSelected() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }

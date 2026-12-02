@@ -143,6 +143,9 @@ extension RemoteModel {
                 selected.actions[slot] = saved[slot]
             }
         }
+        if selected.usesModelDefaultVoice == true {
+            selected.actions["voice"] = nil
+        }
         return selected
     }
 

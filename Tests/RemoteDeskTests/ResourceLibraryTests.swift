@@ -81,6 +81,56 @@ func subscriptionMismatchNeverInstallsOrReplacesResources(_ mismatch: String) as
     #expect(library.errors[id + ":" + listing.id] != nil)
 }
 
+@Test(arguments: [true, false]) @MainActor
+func staleUnversionedListingCanRetryOnlyWithAVerifiedNewerRelease(_ correctHash: Bool) async throws {
+    let directory = try temporaryLibraryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let oldDirectory = directory.appending(path: "old")
+    try FileManager.default.createDirectory(at: oldDirectory, withIntermediateDirectories: false)
+    let oldArchive = try await Task.detached { try libraryArchive(oldDirectory, from: legacyModelFixtureURL) }.value
+    let newArchive = try await Task.detached { try libraryArchive(directory) }.value
+    let session = librarySession()
+    defer { session.invalidateAndCancel() }
+    let settings = directory.appending(path: "Library")
+    let library = ResourceLibrary(directory: settings, session: session)
+    let url = try #require(URL(string: "https://fixtures.example/\(UUID().uuidString)/catalog.json"))
+    let id = try library.addSource(url.absoluteString)
+    let base = url.deletingLastPathComponent()
+    let legacyURL = base.appending(path: "remote.zip")
+    try LibraryURLProtocol.register(url, .init(status: 200, data: sourceCatalog(oldArchive, release: "0.0.0")))
+    LibraryURLProtocol.register(legacyURL, .init(status: 200, data: oldArchive))
+    await library.refresh(id)
+
+    let release = try RemoteDefinition.read(resourceFixture()).manifest.release
+    let package = "packages/xiaomi-2-pro-\(release).zip"
+    let freshCatalog = try sourceCatalog(newArchive, release: release, package: package)
+    LibraryURLProtocol.register(url, .init(status: 200, data: freshCatalog))
+    LibraryURLProtocol.register(legacyURL, .init(status: 200, data: newArchive))
+    LibraryURLProtocol.register(
+        base.appending(path: package),
+        .init(status: 200, data: correctHash ? newArchive : oldArchive)
+    )
+    let restored = ResourceLibrary(directory: settings, session: session)
+    let staleSource = try #require(restored.sources.first { $0.id == id })
+    let staleListing = try #require(staleSource.catalog?.models.first)
+    #expect(staleListing.release == "0.0.0")
+    let model = RemoteModel(
+        hid: LibraryInputSource(),
+        storeURL: directory.appending(path: "configuration.json"),
+        runAction: { _, _ in }
+    )
+    await restored.install(staleListing, from: staleSource, into: model)
+    #expect(restored.sources.first { $0.id == id }?.catalog?.models.first?.release == release)
+    if correctHash {
+        #expect(model.remoteDefinition.manifest.release == release)
+        #expect(model.installedOwner(of: staleListing.id) == id)
+        #expect(restored.errors[id + ":" + staleListing.id] == nil)
+    } else {
+        #expect(model.installedModels.isEmpty)
+        #expect(restored.errors[id + ":" + staleListing.id] != nil)
+    }
+}
+
 @Test @MainActor
 func emptyModelNeedsAResourceEvenWhenPermissionsAreGranted() throws {
     let directory = try temporaryLibraryDirectory()
@@ -384,43 +434,6 @@ func deniedInputMonitoringRemainsDeniedWhileHardwareIsAmbiguous() throws {
     #expect(PermissionKind.inputMonitoring.status(in: model) == .notAllowed)
     model.pressVirtualKey("up")
     #expect(model.requestedPermission == .inputMonitoring)
-}
-
-@Test @MainActor
-func aggregateCatalogLimitKeepsLastReadableCacheInsteadOfBrickingSubscriptions() async throws {
-    let directory = try temporaryLibraryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let session = librarySession()
-    defer { session.invalidateAndCancel() }
-    let library = ResourceLibrary(directory: directory, session: session)
-    let large = String(repeating: "A", count: 3800)
-    let models: [[String: Any]] = (0 ..< 220).map { index in
-        ["id": "model-\(index)", "release": "1.0.0", "name": ["en": large], "summary": ["en": large],
-         "package": "remote.zip", "packageSHA256": String(repeating: "0", count: 64)]
-    }
-    let data = try JSONSerialization.data(withJSONObject: [
-        "formatVersion": 2, "id": "large-source", "name": ["en": "Large source"], "models": models
-    ])
-    #expect(data.count < 2 * 1024 * 1024)
-    var rejected = 0
-    for _ in 0 ..< 5 {
-        let url = try #require(URL(string: "https://fixtures.example/\(UUID().uuidString)/catalog.json"))
-        let id = try library.addSource(url.absoluteString)
-        LibraryURLProtocol.register(url, .init(status: 200, data: data))
-        await library.refresh(id)
-        if library.errors[id] != nil {
-            rejected += 1
-        }
-    }
-    #expect(rejected > 0)
-    #expect(!library.sources.filter { $0.catalog != nil }.isEmpty)
-    let saved = try Data(contentsOf: directory.appending(path: "subscriptions.json"))
-    #expect(saved.count <= 8 * 1024 * 1024)
-    let restored = ResourceLibrary(directory: directory, session: session)
-    #expect(restored.storageError == nil)
-    #expect(restored.sources.count == library.sources.count)
-    #expect(restored.sources.filter { $0.catalog != nil }.count == library.sources.filter { $0.catalog != nil }.count)
-    #expect((try? restored.addSource("https://fixtures.example/after-reload/catalog.json")) != nil)
 }
 
 @Test @MainActor

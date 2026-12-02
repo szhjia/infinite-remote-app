@@ -188,6 +188,73 @@ func installationPersistsOwnershipAndOnlyAcceptsNewerReleaseFromSameSource() thr
     #expect(try FileManager.default.fileExists(atPath: #require(reloaded.models.first).front.path))
 }
 
+@Test(arguments: [true, false])
+func formerlyAcceptedDeclarationsRemainUsableOnlyInInstalledPackages(containsUnknownBehaviorField: Bool) throws {
+    let fixture = try EngineFixture()
+    defer { fixture.cleanup() }
+    let manifestURL = fixture.package.appending(path: "manifest.json")
+    let currentManifest = try Data(contentsOf: manifestURL)
+    try fixture.mutate("manifest.json") { manifest in
+        if containsUnknownBehaviorField {
+            manifest["behavior"] = ["deferredKeys": ["power"], "futureOptionalSetting": true]
+        } else {
+            var capabilities = try #require(manifest["capabilities"] as? [[String: Any]])
+            try #require(!capabilities.isEmpty)
+            capabilities[0]["symbol"] = " \t"
+            manifest["capabilities"] = capabilities
+        }
+    }
+    let location = fixture.directory.appending(path: "installed")
+    var catalog = RemoteCatalog(directory: location)
+    #expect(throws: RemotePackageError.self) {
+        try catalog.install(fixture.package, sourceID: "official", configuredSlotsByModel: [:])
+    }
+
+    let installedModel = location.appending(path: "example-remote")
+    try FileManager.default.copyItem(at: fixture.package, to: installedModel)
+    try Data(#"{"modelID":"example-remote","sourceID":"official","release":"1.0.0"}"#.utf8)
+        .write(to: installedModel.appending(path: ".installation.json"))
+    catalog = RemoteCatalog(directory: location)
+    let reloaded = try #require(catalog.models.first)
+    #expect(catalog.loadIssues.isEmpty)
+    #expect(catalog.owner(of: reloaded.id) == "official")
+    #expect(reloaded.manifest.release == "1.0.0")
+    if containsUnknownBehaviorField {
+        #expect(reloaded.manifest.behavior.deferredKeys == ["power"])
+    } else {
+        #expect(reloaded.manifest.capabilities.first?.symbol == " \t")
+    }
+
+    try currentManifest.write(to: manifestURL)
+    try fixture.mutate("manifest.json") { $0["release"] = "1.0.1" }
+    #expect(throws: RemotePackageError.self) {
+        try catalog.install(fixture.package, sourceID: "another-source", configuredSlotsByModel: [:])
+    }
+    let updated = try catalog.install(fixture.package, sourceID: "official", configuredSlotsByModel: [:])
+    #expect(updated.manifest.release == "1.0.1")
+    #expect(RemoteCatalog(directory: location).models.first?.manifest.release == "1.0.1")
+}
+
+@Test
+func reloadingAnInstalledPackageStillRejectsInvalidKnownBehavior() throws {
+    let fixture = try EngineFixture()
+    defer { fixture.cleanup() }
+    let location = fixture.directory.appending(path: "installed")
+    try FileManager.default.createDirectory(at: location, withIntermediateDirectories: false)
+    let installedModel = location.appending(path: "example-remote")
+    for behavior in [
+        ["deferredKeys": true, "futureOptionalSetting": true],
+        ["deferredKeys": ["missing-key"], "futureOptionalSetting": true]
+    ] as [[String: Any]] {
+        try fixture.mutate("manifest.json") { $0["behavior"] = behavior }
+        try FileManager.default.copyItem(at: fixture.package, to: installedModel)
+        let catalog = RemoteCatalog(directory: location)
+        #expect(catalog.models.isEmpty)
+        #expect(catalog.loadIssues.count == 1)
+        try FileManager.default.removeItem(at: installedModel)
+    }
+}
+
 @Test
 func failedUpdateLeavesPriorInstallationAndDeviceConflictsAreRejected() throws {
     let fixture = try EngineFixture()

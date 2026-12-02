@@ -6,6 +6,7 @@ extension RemoteModel {
     @MainActor @Observable
     final class ExecutionState {
         fileprivate var isRunning = false
+        fileprivate var pendingAction: Task<Void, Never>?
         fileprivate var navigationTask: Task<Void, Never>?
         fileprivate var navigationQueue: [(AgentAction, ForegroundContext)] = []
     }
@@ -16,6 +17,13 @@ extension RemoteModel {
 
     var canDispatchAction: Bool {
         !execution.isRunning || execution.navigationTask != nil
+    }
+
+    func cancelPendingAction() {
+        guard let action = execution.pendingAction else { return }
+        action.cancel()
+        execution.pendingAction = nil
+        execution.isRunning = false
     }
 
     func cancelNavigation() {
@@ -148,7 +156,10 @@ extension RemoteModel {
             apps.first { $0.bundleID == current.bundleID } ?? AppTarget(bundleID: current.bundleID)
         }
         let generation = contextGeneration
-        Task {
+        execution.pendingAction = Task {
+            guard !Task.isCancelled else { return }
+            // Once execution starts, keep the busy state until the runner returns.
+            execution.pendingAction = nil
             defer { execution.isRunning = false }
             if let context, generation != contextGeneration || !context.sameRoute(as: foreground()) {
                 return

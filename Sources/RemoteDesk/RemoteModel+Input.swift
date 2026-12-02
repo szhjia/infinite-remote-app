@@ -195,7 +195,8 @@ extension RemoteModel {
             showHardwarePress(key, code: input, origin: origin)
             return
         }
-        guard calibrationConflict == nil, let visibleSlot else { return }
+        // Diagnostic verification observes the saved mapping while a calibration is pending.
+        guard let visibleSlot, isDiagnosing || calibrationConflict == nil else { return }
         showHardwarePress(visibleSlot.id, code: input, origin: origin)
         guard isEnabled, !isDiagnosing else { return }
         routePress(on: visibleSlot, button: ButtonInput(code: input, origin: origin))

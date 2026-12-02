@@ -4,10 +4,46 @@ import RemoteCore
 import UniformTypeIdentifiers
 
 extension RemoteDefinition {
+    struct ValidatedPackage: Sendable {
+        let manifest: Manifest
+        let layout: Layout
+        let inputs: [InputRule]
+        let artwork: CGImage
+        let logo: CGImage?
+
+        func definition(in folder: URL) -> RemoteDefinition {
+            RemoteDefinition(
+                manifest: manifest,
+                layout: layout,
+                inputs: inputs,
+                front: folder.appending(path: manifest.front, directoryHint: .notDirectory),
+                artwork: NSImage(cgImage: artwork, size: .zero),
+                logo: logo.map { NSImage(cgImage: $0, size: .zero) }
+            )
+        }
+    }
+
     static func read(_ folder: URL) throws -> Self {
+        try validatePackage(in: folder).definition(in: folder)
+    }
+
+    static func readInstalled(_ folder: URL) throws -> Self {
+        try validatePackage(in: folder, reloadingInstallation: true).definition(in: folder)
+    }
+
+    static func validatePackage(in folder: URL) throws -> ValidatedPackage {
+        try validatePackage(in: folder, reloadingInstallation: false)
+    }
+
+    private static func validatePackage(in folder: URL, reloadingInstallation: Bool) throws -> ValidatedPackage {
         let files = try PackageFiles(in: folder)
-        let manifest = try files.decode("manifest.json", as: Manifest.self)
-        try manifest.validate()
+        let decoder = JSONDecoder()
+        if reloadingInstallation {
+            // Earlier versions ignored extra behavior fields in installed packages.
+            decoder.userInfo[RemoteBehavior.allowUnknownFields] = true
+        }
+        let manifest = try files.decode("manifest.json", as: Manifest.self, using: decoder)
+        try manifest.validate(reloadingInstallation: reloadingInstallation)
 
         let layout = try files.decode("layout.json", as: Layout.self)
         let keyIDs = Set(layout.keys.map(\.id))
@@ -25,7 +61,7 @@ extension RemoteDefinition {
                 (1 ... 2048).contains($0) && (1 ... 2048).contains($1)
             }
         }
-        return Self(manifest: manifest, layout: layout, inputs: inputs, front: front, artwork: artwork, logo: logo)
+        return ValidatedPackage(manifest: manifest, layout: layout, inputs: inputs, artwork: artwork, logo: logo)
     }
 }
 
@@ -53,10 +89,10 @@ private struct PackageFiles {
         return url
     }
 
-    func decode<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
+    func decode<T: Decodable>(_ name: String, as type: T.Type, using decoder: JSONDecoder = JSONDecoder()) throws -> T {
         let url = try file(name, maxBytes: 256 * 1024)
         do {
-            return try JSONDecoder().decode(type, from: Data(contentsOf: url))
+            return try decoder.decode(type, from: Data(contentsOf: url))
         } catch {
             throw RemotePackageError.invalid(L10n.format("无法读取 %@ 的格式。", name))
         }
@@ -67,7 +103,7 @@ private struct PackageFiles {
         at url: URL,
         invalidMessage: @autoclosure () -> String,
         matchesSize: (Int, Int) -> Bool
-    ) throws -> NSImage {
+    ) throws -> CGImage {
         guard let source = try CGImageSourceCreateWithData(Data(contentsOf: url) as CFData, nil),
               CGImageSourceGetType(source) as String? == UTType.png.identifier,
               CGImageSourceGetCount(source) == 1,
@@ -80,18 +116,21 @@ private struct PackageFiles {
               ) else {
             throw RemotePackageError.invalid(invalidMessage())
         }
-        return NSImage(cgImage: bitmap, size: .zero)
+        return bitmap
     }
 }
 
 private extension RemoteDefinition.Manifest {
-    func validate() throws {
+    func validate(reloadingInstallation: Bool) throws {
         guard [1, 2].contains(version), validPackageID(id), localizedName.isValid,
               !devices.isEmpty, Set(devices).count == devices.count,
               devices.allSatisfy({ (1 ... 65535).contains($0.vendor) && (1 ... 65535).contains($0.product) }),
-              capabilities.allSatisfy({
-                  validPackageID($0.id) && $0.localizedName.isValid && $0.localizedDescription.isValid
-                      && ($0.localizedStatus?.isValid ?? true) && !$0.symbol.isEmpty
+              capabilities.allSatisfy({ capability in
+                  let symbol = reloadingInstallation
+                      ? capability.symbol : capability.symbol.trimmingCharacters(in: .whitespacesAndNewlines)
+                  return validPackageID(capability.id) && capability.localizedName.isValid
+                      && capability.localizedDescription.isValid && (capability.localizedStatus?.isValid ?? true)
+                      && !symbol.isEmpty
               }), Set(capabilities.map(\.id)).count == capabilities.count else {
             throw RemotePackageError.invalid(L10n.tr("型号、协议版本、设备标识或硬件能力无效。"))
         }

@@ -83,6 +83,54 @@ struct SetupButtonVerificationTests {
         #expect(SetupStage.voiceDriver.restored(hasModel: false, readiness: disconnected) == .voiceDriver)
     }
 
+    @Test(arguments: [true, false]) @MainActor
+    func diagnosticsVerifyInputWhilePreservingAnUnresolvedCalibration(fromSetup: Bool) throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = RoutingFixture()
+        fixture.microphoneBluetoothAuthorized = false
+        fixture.microphoneLoopbackAvailable = false
+        let model = fixture.model(in: directory)
+        let arrayInput = InputCode(
+            collectionPage: 1, collectionUsage: 6, page: 7, usage: Int(UInt32.max), report: 1, value: 0x4A
+        )
+        let arrayOrigin = RemoteInputOrigin(endpoint: 3, cookie: 5)
+
+        model.setAction(.volumeDown, for: "back")
+        model.selectSlot("tv")
+        model.startLearning()
+        try #require(model.learning == "tv")
+        fixture.tap(0x4A)
+        let conflict = try #require(model.calibrationConflict)
+        #expect(conflict.previous == "home")
+        #expect(conflict.target == "tv")
+
+        fixture.tap(0x4A)
+        #expect(!model.isRunning)
+        let source: DiagnosticSource = fromSetup ? .setup : .buttonTest
+        model.setDiagnosing(true, for: source)
+        fixture.send(0x4A, down: true)
+        fixture.onEvent(fixture.device, .pressed(arrayInput, origin: arrayOrigin))
+        #expect(model.pressedHardwareKey == "home")
+        fixture.send(0x4A, down: false)
+        #expect(model.diagnosticKeyID == nil)
+        #expect(model.pressedHardwareKey == "home")
+        fixture.onEvent(fixture.device, .released(arrayInput, origin: arrayOrigin))
+        #expect(model.diagnosticKeyID == "home")
+        #expect(SetupReadiness(model: model).canFinish)
+        #expect(!model.isRunning)
+        #expect(fixture.executed.isEmpty)
+
+        model.setDiagnosing(false, for: source)
+        fixture.tap(0x4A)
+        #expect(!model.isRunning)
+        #expect(model.calibrationConflict?.input == conflict.input)
+        #expect(model.calibrationConflict?.previous == conflict.previous)
+        #expect(model.calibrationConflict?.target == conflict.target)
+        #expect(model.editableActions["back"] == .volumeDown)
+        #expect(model.config.activeRemote?.input(for: "tv") == nil)
+    }
+
     @Test @MainActor func optionalMicrophoneSetupShowsOnlyTheNextMissingRequirement() {
         let missing = SetupVoiceRequirements(driver: .missing, bluetoothAuthorized: false)
         #expect(missing.next(supported: false, enabled: false) == .pairRemote)

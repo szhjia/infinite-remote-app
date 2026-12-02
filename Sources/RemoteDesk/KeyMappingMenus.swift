@@ -27,10 +27,9 @@ extension KeyMappingEditor {
 
     @ViewBuilder
     func editableMappingControl(_ key: RemoteKey, slot: String, gesture: String?) -> some View {
-        let action = model.editableActions[slot]
         let isVoiceSlot = slot == "voice"
         let voiceFallback = isVoiceSlot ? model.editableVoiceFallback : nil
-        let effectiveAction = action ?? voiceFallback
+        let effectiveAction = isVoiceSlot ? model.editableVoiceAction : model.editableActions[slot]
         let missing = unavailableChatGPTVoice(effectiveAction)
         let label = missing ? L10n.tr("未安装") : effectiveAction.map(compactActionLabel) ?? L10n.tr("无操作")
         let fullLabel = effectiveAction.map(actionLabel) ?? L10n.tr("无操作")
@@ -39,7 +38,16 @@ extension KeyMappingEditor {
         let nativeNote = slot == key.id || model.capturesKeyboard ? "" : L10n.tr("。macOS 仍可能响应实体键的原生操作。")
         Menu {
             if let voiceFallback {
-                actionItem(nil, for: key, slot: slot, title: L10n.tr("使用默认语音"), symbol: voiceFallback.mappingSymbol)
+                Toggle(isOn: Binding(
+                    get: { model.editableVoiceDefaultSelected },
+                    set: { _ in
+                        onLocateKey(key.id)
+                        model.useDefaultVoice()
+                        shortcutPicker = nil
+                    }
+                )) {
+                    Label(L10n.tr("使用默认语音"), systemImage: voiceFallback.mappingSymbol)
+                }
             } else {
                 actionItem(nil, for: key, slot: slot)
             }
@@ -149,17 +157,15 @@ extension KeyMappingEditor {
     private func actionItem(
         _ action: AgentAction?,
         for key: RemoteKey,
-        slot: String,
-        title: String? = nil,
-        symbol: String? = nil
+        slot: String
     ) -> some View {
         Toggle(isOn: Binding(
             get: { action == model.editableActions[slot] },
             set: { _ in choose(action, for: key, slot: slot) }
         )) {
             Label(
-                title ?? action.map(actionLabel) ?? L10n.tr("无操作"),
-                systemImage: symbol ?? action?.mappingSymbol ?? "minus.circle"
+                action.map(actionLabel) ?? L10n.tr("无操作"),
+                systemImage: action?.mappingSymbol ?? "minus.circle"
             )
         }
     }

@@ -13,6 +13,7 @@ extension RemoteModel {
     final class EditingState {
         fileprivate var draftActions: [String: AgentAction]?
         fileprivate var draftOverrides: Set<String>?
+        fileprivate var draftUsesModelDefaultVoice = false
         fileprivate var draftRemotes: [DeviceID: RemoteMap] = [:]
         fileprivate var conflict: CalibrationConflict?
         fileprivate var learning: String?
@@ -45,6 +46,31 @@ extension RemoteModel {
         return actions
     }
 
+    private var explicitlyUsesModelDefaultVoice: Bool {
+        if edits.draftActions != nil {
+            return edits.draftUsesModelDefaultVoice
+        }
+        return profile?.usesModelDefaultVoice == true
+    }
+
+    var editableVoiceDefaultSelected: Bool {
+        guard let profile else { return false }
+        if profile.id == AgentProfile.defaults.id || profile.overriddenSlots != nil {
+            return explicitlyUsesModelDefaultVoice
+        }
+        // Legacy profiles store a complete action table. An empty voice slot inherits the model default.
+        return editableActions["voice"] == nil
+    }
+
+    var editableVoiceAction: AgentAction? {
+        let action = editableActions["voice"]
+        let overrides = edits.draftActions != nil ? edits.draftOverrides : profile?.overriddenSlots
+        if explicitlyUsesModelDefaultVoice || (action == nil && overrides?.contains("voice") != true) {
+            return editableVoiceFallback
+        }
+        return action
+    }
+
     var editableRemote: RemoteMap? {
         guard let saved = config.activeRemote,
               catalog.model(for: saved.device)?.id == remoteDefinition.id else { return nil }
@@ -64,6 +90,7 @@ extension RemoteModel {
 
     func startLearning() {
         guard canReadKeys, isEnabled, !isDiagnosing, keys.contains(where: { $0.id == slot }) else { return }
+        cancelPendingAction()
         cancelLearning()
         cancelDictation()
         cancelGestures()
@@ -93,27 +120,41 @@ extension RemoteModel {
     }
 
     func setAction(_ action: AgentAction?, for slot: String) {
-        guard profile != nil, !editingCodexPreset, !isGlobalSlot(slot),
+        setAction(action, for: slot, usingModelDefaultVoice: false)
+    }
+
+    func useDefaultVoice() {
+        guard editableVoiceFallback != nil, !editableVoiceDefaultSelected else { return }
+        setAction(nil, for: "voice", usingModelDefaultVoice: true)
+    }
+
+    private func setAction(_ action: AgentAction?, for slot: String, usingModelDefaultVoice: Bool) {
+        guard let profile, !editingCodexPreset, !isGlobalSlot(slot),
               remoteDefinition.actionSlots.contains(slot) else { return }
         cancelLearning()
         var actions = editableActions
         actions[slot] = action
         guard remoteDefinition.accepts(actions: actions) else { return }
-        var saved = profile?.actions ?? [:]
+        var saved = profile.actions
         for key in ["home", "tv"] where isGlobalSlot(key) {
             saved[key] = editableActions[key]
         }
-        if let profile, profile.id == AgentProfile.defaults.id || profile.overriddenSlots != nil {
+        let canTrackOverrides = profile.id == AgentProfile.defaults.id || profile.overriddenSlots != nil
+        let usesModelDefaultVoice = slot == "voice"
+            ? usingModelDefaultVoice && canTrackOverrides : explicitlyUsesModelDefaultVoice
+        if canTrackOverrides {
             var overrides = edits.draftOverrides ?? profile.overriddenSlots ?? []
-            if action != nil, action == defaultProfile.actions[slot] {
+            if usingModelDefaultVoice || (action != nil && action == defaultProfile.actions[slot]) {
                 overrides.remove(slot)
             } else {
                 overrides.insert(slot)
             }
             edits.draftOverrides = overrides
         }
-        let changedOverrides = (edits.draftOverrides ?? []) != (profile?.overriddenSlots ?? [])
-        edits.draftActions = actions != saved || changedOverrides ? actions : nil
+        let changedOverrides = (edits.draftOverrides ?? []) != (profile.overriddenSlots ?? [])
+        let changedVoiceChoice = usesModelDefaultVoice != (profile.usesModelDefaultVoice == true)
+        edits.draftUsesModelDefaultVoice = usesModelDefaultVoice
+        edits.draftActions = actions != saved || changedOverrides || changedVoiceChoice ? actions : nil
         messages.feedback = nil
         messages.error = nil
     }
@@ -123,8 +164,10 @@ extension RemoteModel {
         cancelLearning()
         let defaults = defaultProfile.actions
         edits.draftOverrides = profile?.overriddenSlots == nil ? nil : []
+        edits.draftUsesModelDefaultVoice = false
         edits.draftActions = profile?
-            .actions == defaults && (profile?.overriddenSlots?.isEmpty != false) ? nil : defaults
+            .actions == defaults && (profile?.overriddenSlots?.isEmpty != false)
+            && profile?.usesModelDefaultVoice != true ? nil : defaults
         messages.feedback = edits.draftActions == nil ? L10n.tr("当前已使用默认按键。") : L10n.tr("已载入默认按键，保存后生效。")
         messages.error = nil
     }
@@ -144,6 +187,7 @@ extension RemoteModel {
                     modelID: remoteDefinition.id
                 )
                 copy.overriddenSlots = edits.draftOverrides ?? []
+                copy.usesModelDefaultVoice = edits.draftUsesModelDefaultVoice ? true : nil
                 updated.agents.append(copy)
                 selectProfileID(copy.id, in: &updated)
             } else if let index = updated.agents.firstIndex(where: { $0.id == profile?.id }) {
@@ -153,6 +197,7 @@ extension RemoteModel {
                 }
                 updated.agents[index].actions = saved
                 updated.agents[index].overriddenSlots = edits.draftOverrides
+                updated.agents[index].usesModelDefaultVoice = edits.draftUsesModelDefaultVoice ? true : nil
             }
         }
         updated.remotes = updated.remotes.map { edits.draftRemotes[$0.device] ?? $0 }
@@ -162,6 +207,7 @@ extension RemoteModel {
         onDismissMedia?()
         edits.draftActions = nil
         edits.draftOverrides = nil
+        edits.draftUsesModelDefaultVoice = false
         edits.draftRemotes = [:]
         messages.error = nil
         messages.feedback = L10n.tr("配置已保存")
@@ -189,6 +235,8 @@ extension RemoteModel {
               let name = availableProfileName(name, for: target) else { return false }
         guard archive.associatedModelID == remoteDefinition.id,
               archive.overriddenSlots?.isSubset(of: remoteDefinition.actionSlots) != false,
+              archive.usesModelDefaultVoice != true || (remoteDefinition.actionSlots.contains("voice")
+                  && archive.actions["voice"] == nil && archive.overriddenSlots?.contains("voice") != true),
               remoteDefinition.accepts(actions: archive.actions) else {
             messages.error = L10n.tr("此配置与当前遥控器型号不匹配。")
             return false
@@ -200,6 +248,7 @@ extension RemoteModel {
             modelID: remoteDefinition.id
         )
         copy.overriddenSlots = archive.overriddenSlots
+        copy.usesModelDefaultVoice = archive.usesModelDefaultVoice
         var updated = config
         updated.agents.append(copy)
         selectProfileID(copy.id, in: &updated, target: target)
@@ -239,6 +288,7 @@ extension RemoteModel {
         edits.conflict = nil
         edits.draftActions = nil
         edits.draftOverrides = nil
+        edits.draftUsesModelDefaultVoice = false
         edits.draftRemotes = [:]
         messages.feedback = nil
         messages.error = nil

@@ -33,6 +33,7 @@ final class RemoteModel {
         didSet {
             guard isEnabled != oldValue else { return }
             if !isEnabled {
+                cancelPendingAction()
                 cancelLearning()
                 cancelDictation()
                 cancelGestures()
@@ -205,19 +206,51 @@ extension RemoteModel {
     }
 
     func installModel(from url: URL, sourceID: String? = nil) throws {
+        try requireNoInstallDraft()
+        let prepared = try RemoteCatalog.prepare(.local(url), in: catalog.directory, sourceID: sourceID)
+        defer { prepared.discard() }
+        try finishInstallation(prepared)
+    }
+
+    func installResourcePackage(from url: URL, sourceID: String? = nil) async throws {
+        try await installResourcePackage(.local(url), sourceID: sourceID)
+    }
+
+    func installResourcePackage(_ input: RemoteCatalog.InstallInput, sourceID: String?) async throws {
+        try Task.checkCancellation()
+        try requireNoInstallDraft()
+        let directory = catalog.directory
+        let preparation = Task.detached(priority: .userInitiated) {
+            try RemoteCatalog.prepare(input, in: directory, sourceID: sourceID)
+        }
+        let prepared = try await withTaskCancellationHandler {
+            try await preparation.value
+        } onCancel: {
+            preparation.cancel()
+        }
+        defer { prepared.discard() }
+        try Task.checkCancellation()
+        try finishInstallation(prepared)
+    }
+
+    private func requireNoInstallDraft() throws {
         guard !hasConfigurationChanges else {
             throw RemotePackageError.invalid(L10n.tr("请先保存或放弃当前配置更改。"))
         }
+    }
+
+    private func finishInstallation(_ prepared: RemoteCatalog.PreparedInstallation) throws {
+        try requireNoInstallDraft()
         let previousID = remoteDefinition.id
         let configuredSlots = config.agents.reduce(into: [String: Set<String>]()) { slotsByModel, profile in
             guard let modelID = profile.modelID else { return }
             slotsByModel[modelID, default: []].formUnion(profile.actions.keys)
         }
         let definition = try catalog.install(
-            url,
-            sourceID: sourceID,
+            prepared,
             configuredSlotsByModel: storageError == nil ? configuredSlots : nil
         )
+        cancelPendingAction()
         cancelLearning()
         cancelDictation()
         cancelGestures()
@@ -269,6 +302,11 @@ extension RemoteModel {
               config.selectedDevice != id || config.selectedModelID != definition.id,
               definition.id == remoteDefinition.id || !hasConfigurationChanges else { return }
         let previousModelID = remoteDefinition.id
+        var updated = config
+        updated.selectedModelID = definition.id
+        updated.selectDevice(id, layout: .generic)
+        guard writeConfiguration(updated) else { return }
+        cancelPendingAction()
         clearCalibrationConflict()
         aliasedPresses.removeAll()
         cancelLearning()
@@ -276,8 +314,7 @@ extension RemoteModel {
         clearHardwarePress()
         cancelGestures()
         onDismissMedia?()
-        config.selectedModelID = definition.id
-        config.selectDevice(id, layout: .generic)
+        config = updated
         hid.selectedDevice = id
         resetSlot()
         if previousModelID != definition.id {
@@ -286,7 +323,7 @@ extension RemoteModel {
         messages.feedback = nil
         messages.error = nil
         activity = []
-        save()
+        updateCapture()
     }
 
     func clearActivity() {
@@ -306,6 +343,15 @@ extension RemoteModel {
 
     @discardableResult
     func save(_ updated: Configuration? = nil) -> Bool {
+        guard writeConfiguration(updated ?? config) else { return false }
+        if let updated {
+            config = updated
+        }
+        updateCapture()
+        return true
+    }
+
+    private func writeConfiguration(_ value: Configuration) -> Bool {
         guard canSave else { return false }
         do {
             try FileManager.default.createDirectory(
@@ -314,11 +360,7 @@ extension RemoteModel {
             )
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(updated ?? config).write(to: storeURL, options: .atomic)
-            if let updated {
-                config = updated
-            }
-            updateCapture()
+            try encoder.encode(value).write(to: storeURL, options: .atomic)
             storageError = nil
             return true
         } catch {

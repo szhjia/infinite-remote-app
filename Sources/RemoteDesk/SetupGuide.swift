@@ -196,6 +196,10 @@ private struct SetupRemoteStep: View {
                 } action: {
                     connectionStatus
                 }
+                if let error = model.storageError {
+                    Text(error).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else if let source, let listing {
                 if listings.count > 1 {
                     Picker(L10n.tr("遥控器型号"), selection: Binding(

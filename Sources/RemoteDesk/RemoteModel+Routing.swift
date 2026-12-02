@@ -19,6 +19,9 @@ extension RemoteModel {
             return unconfiguredAction(slot)
         }
         let selected = profile(for: remoteDefinition, app: app)
+        if slot == "voice", selected.usesModelDefaultVoice == true {
+            return inheritedVoice(for: selected.actions)
+        }
         if selected.overriddenSlots?.contains(slot) == true {
             return selected.actions[slot]
         }

@@ -135,7 +135,7 @@ struct KeyMappingEditor: View {
     private func row(_ key: RemoteKey) -> some View {
         let selected = model.slot == key.id
         let phase = model.hardwarePress.flatMap { $0.key == key.id ? $0.phase : nil }
-        let voiceAction = key.id == "voice" ? model.editableActions[key.id] ?? model.editableVoiceFallback : nil
+        let voiceAction = key.id == "voice" ? model.editableVoiceAction : nil
         return HStack(spacing: 8) {
             HStack(spacing: 4) {
                 Button { onShowKeyOnDevice(key.id) } label: {

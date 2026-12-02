@@ -96,6 +96,7 @@ extension RemoteModel {
 
     func setDiagnosing(_ active: Bool, for source: DiagnosticSource = .buttonTest) {
         if active, !isDiagnosing {
+            cancelPendingAction()
             hardware.diagnosticSignal = nil
             aliasedPresses.removeAll()
             clearHardwarePress()

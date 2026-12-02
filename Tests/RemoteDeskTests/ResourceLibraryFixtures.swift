@@ -5,12 +5,39 @@ import RemoteCore
 import Testing
 
 final class LibraryURLProtocol: URLProtocol, @unchecked Sendable {
-    struct Reply {
+    final class ResponseGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pending: [@Sendable () -> Void]? = []
+
+        func deliver(_ response: @escaping @Sendable () -> Void) {
+            let held = lock.withLock {
+                guard pending != nil else { return false }
+                pending?.append(response)
+                return true
+            }
+            if !held {
+                response()
+            }
+        }
+
+        func open() {
+            let responses = lock.withLock {
+                let responses = pending
+                pending = nil
+                return responses
+            }
+            responses?.forEach { $0() }
+        }
+    }
+
+    struct Reply: Sendable {
         let status: Int
         let data: Data
+        var gate: ResponseGate?
     }
 
     private nonisolated(unsafe) static var replies: [String: Reply] = [:]
+    private nonisolated(unsafe) static var counts: [String: Int] = [:]
     private static let lock = NSLock()
     static func register(_ url: URL, _ reply: Reply) {
         lock.lock()
@@ -18,8 +45,12 @@ final class LibraryURLProtocol: URLProtocol, @unchecked Sendable {
         replies[url.absoluteString] = reply
     }
 
+    static func requestCount(for url: URL) -> Int {
+        lock.withLock { counts[url.absoluteString, default: 0] }
+    }
+
     override static func canInit(with request: URLRequest) -> Bool {
-        request.url?.host == "fixtures.example"
+        request.url?.host == "fixtures.example" || request.url == ResourceLibrary.officialURL
     }
 
     override static func canonicalRequest(for request: URLRequest) -> URLRequest {
@@ -27,22 +58,31 @@ final class LibraryURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func startLoading() {
+        let url = request.url!
         Self.lock.lock()
-        let reply = Self.replies[request.url!.absoluteString]
+        let reply = Self.replies[url.absoluteString]
+        Self.counts[url.absoluteString, default: 0] += 1
         Self.lock.unlock()
         guard let reply else {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
-        let response = HTTPURLResponse(
-            url: request.url!,
-            statusCode: reply.status,
-            httpVersion: "HTTP/1.1",
-            headerFields: ["Content-Length": String(reply.data.count)]
-        )!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: reply.data)
-        client?.urlProtocolDidFinishLoading(self)
+        let deliver: @Sendable () -> Void = { [self, status = reply.status, data = reply.data] in
+            let response = HTTPURLResponse(
+                url: url,
+                statusCode: status,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Length": String(data.count)]
+            )!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        if let gate = reply.gate {
+            gate.deliver(deliver)
+        } else {
+            deliver()
+        }
     }
 
     override func stopLoading() {}
@@ -70,12 +110,12 @@ func resourceFixture() -> URL {
     Bundle.module.resourceURL!.appending(path: "Fixtures/Packages/xiaomi-2-pro")
 }
 
-func libraryArchive(_ directory: URL) throws -> Data {
+func libraryArchive(_ directory: URL, from source: URL = resourceFixture()) throws -> Data {
     let archive = directory.appending(path: "fixture.zip")
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-    process.currentDirectoryURL = resourceFixture().deletingLastPathComponent()
-    process.arguments = ["-q", "-r", archive.path, "xiaomi-2-pro"]
+    process.currentDirectoryURL = source.deletingLastPathComponent()
+    process.arguments = ["-q", "-r", archive.path, source.lastPathComponent]
     try process.run()
     process.waitUntilExit()
     #expect(process.terminationStatus == 0)
@@ -86,13 +126,14 @@ func sourceCatalog(
     _ archive: Data,
     id: String = "xiaomi-2-pro",
     release: String? = nil,
-    hash: String? = nil
+    hash: String? = nil,
+    package: String = "remote.zip"
 ) throws -> Data {
     let release = try release ?? RemoteDefinition.read(resourceFixture()).manifest.release
     return try JSONSerialization.data(withJSONObject: [
         "formatVersion": 2, "id": "test-source", "name": ["en": "Test source", "zh": "测试源"],
         "models": [["id": id, "release": release, "name": ["en": "Xiaomi Remote", "zh": "小米遥控器"],
-                    "summary": ["en": "Test remote", "zh": "测试遥控器"], "package": "remote.zip",
+                    "summary": ["en": "Test remote", "zh": "测试遥控器"], "package": package,
                     "packageSHA256": hash ?? SHA256.hash(data: archive).map { String(format: "%02x", $0) }.joined()]]
     ])
 }

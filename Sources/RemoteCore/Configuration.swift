@@ -215,6 +215,8 @@ public struct AgentProfile: Identifiable, Codable, Equatable, Sendable {
     public var actions: [String: AgentAction]
     /// nil preserves the complete binding table from older personal profiles.
     public var overriddenSlots: Set<String>?
+    /// An explicit choice of the model's voice provider, independent of an app's built-in voice action.
+    public var usesModelDefaultVoice: Bool?
 
     public init(
         id: String = UUID().uuidString,

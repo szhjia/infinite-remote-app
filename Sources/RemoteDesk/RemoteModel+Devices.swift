@@ -149,22 +149,6 @@ extension RemoteModel {
         catalog.owner(of: id)
     }
 
-    /// Keep ZIP decompression and integrity scans off the UI actor.
-    func installResourcePackage(from url: URL, sourceID: String? = nil) async throws {
-        let directory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
-        if directory {
-            try installModel(from: url, sourceID: sourceID)
-            return
-        }
-        let temporary = FileManager.default.temporaryDirectory.appending(path: "remote-import-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        let folder = try await Task.detached(priority: .userInitiated) {
-            try PackageArchive.extract(url, to: temporary)
-        }.value
-        try Task.checkCancellation()
-        try installModel(from: folder, sourceID: sourceID)
-    }
-
     /// Select an installed remote independently of its hardware connection.
     func previewModel(_ id: String) {
         guard !hasConfigurationChanges, installedModels.contains(where: { $0.id == id }) else { return }
@@ -172,6 +156,7 @@ extension RemoteModel {
             var updated = config
             updated.selectedModelID = id
             guard save(updated) else { return }
+            cancelPendingAction()
             clearCalibrationConflict()
             cancelLearning()
             cancelDictation()
@@ -293,14 +278,7 @@ extension RemoteModel {
         connection.monitorState = state
         // Read authorization independently: ambiguity and permission can coexist.
         connection.canListen = permissionAccess.listenEvents?() ?? (state != .permission)
-        if !canReadKeys {
-            aliasedPresses.removeAll()
-            cancelLearning()
-            cancelDictation()
-            clearHardwarePress()
-            cancelGestures()
-            onDismissMedia?()
-        }
+        cancelInputIfUnavailable()
         updateMicrophoneConnection()
     }
 
@@ -313,14 +291,7 @@ extension RemoteModel {
     func updateAmbiguity(_ devices: Set<DeviceID>) {
         connection.discoveredAmbiguities = devices
         connection.ambiguousDevices = devices.filter { catalog.model(for: $0) != nil }
-        if !canReadKeys {
-            aliasedPresses.removeAll()
-            cancelLearning()
-            cancelDictation()
-            clearHardwarePress()
-            cancelGestures()
-            onDismissMedia?()
-        }
+        cancelInputIfUnavailable()
         updateMicrophoneConnection()
     }
 
@@ -330,15 +301,19 @@ extension RemoteModel {
            let device = selectableDevices.first(where: { catalog.model(for: $0)?.id == remoteDefinition.id }) {
             selectDevice(device)
         }
-        if !canReadKeys {
-            aliasedPresses.removeAll()
-            cancelLearning()
-            cancelDictation()
-            clearHardwarePress()
-            cancelGestures()
-            onDismissMedia?()
-        }
+        cancelInputIfUnavailable()
         updateMicrophoneConnection()
+    }
+
+    private func cancelInputIfUnavailable() {
+        guard !canReadKeys else { return }
+        cancelPendingAction()
+        aliasedPresses.removeAll()
+        cancelLearning()
+        cancelDictation()
+        clearHardwarePress()
+        cancelGestures()
+        onDismissMedia?()
     }
 
     func requestListen() {

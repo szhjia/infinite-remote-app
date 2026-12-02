@@ -359,7 +359,7 @@
 
 "正在导入资源包…" = "Importing resource package…";
 
-"订阅目录缓存超过大小限制，请减少订阅源或目录内容。" = "The subscription cache exceeds its size limit. Reduce the number or size of catalogs.";
+"订阅源设置超过大小限制。" = "Subscription settings exceed their size limit.";
 
 "尚未添加遥控器" = "No remote added";
 "请选择已配对的遥控器" = "Choose a paired remote";

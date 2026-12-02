@@ -58,6 +58,7 @@ struct RemoteBehavior: Codable, Sendable, Equatable {
     var consumesContextMenu: Bool = false
 
     static let empty = RemoteBehavior()
+    static let allowUnknownFields = CodingUserInfoKey(rawValue: "RemoteBehavior.allowUnknownFields")!
 
     init(
         coalescedKeys: [String] = [],
@@ -75,7 +76,32 @@ struct RemoteBehavior: Codable, Sendable, Equatable {
         case coalescedKeys, deferredKeys, nativeDictationKeys, consumesContextMenu
     }
 
+    private struct BehaviorField: CodingKey {
+        let stringValue: String
+        var intValue: Int? {
+            nil
+        }
+
+        init?(stringValue: String) {
+            self.stringValue = stringValue
+        }
+
+        init?(intValue _: Int) {
+            nil
+        }
+    }
+
     init(from decoder: any Decoder) throws {
+        if decoder.userInfo[Self.allowUnknownFields] as? Bool != true {
+            let fields = try decoder.container(keyedBy: BehaviorField.self)
+            if let unknown = fields.allKeys.first(where: { CodingKeys(rawValue: $0.stringValue) == nil }) {
+                throw DecodingError.dataCorruptedError(
+                    forKey: unknown,
+                    in: fields,
+                    debugDescription: "Unknown remote behavior field"
+                )
+            }
+        }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         coalescedKeys = try container.decodeIfPresent([String].self, forKey: .coalescedKeys) ?? []
         deferredKeys = try container.decodeIfPresent([String].self, forKey: .deferredKeys) ?? []

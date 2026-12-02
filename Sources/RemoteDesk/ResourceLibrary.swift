@@ -19,7 +19,7 @@ struct SubscriptionCatalog: Codable {
     let name: LocalizedText
     let models: [RemoteListing]
 
-    func validate() throws {
+    func validate(from url: URL) throws {
         guard formatVersion == 2, Self.validID(id), name.isValid, !name.isLegacy, models.count <= 1000,
               Set(models.map(\.id)).count == models.count else {
             throw RemotePackageError.invalid(L10n.tr("订阅源目录格式无效。"))
@@ -30,6 +30,13 @@ struct SubscriptionCatalog: Codable {
                   model.packageSHA256.range(of: "^[a-fA-F0-9]{64}$", options: .regularExpression) != nil,
                   model.brand.map({ Self.validID($0.id) && $0.name.isValid && !$0.name.isLegacy }) ?? true else {
                 throw RemotePackageError.invalid(L10n.tr("订阅源中的遥控器信息无效。"))
+            }
+            _ = try ResourceLibrary.resolve(model.package, against: url)
+            if let preview = model.preview {
+                _ = try ResourceLibrary.resolve(preview, against: url)
+            }
+            if let logo = model.brand?.logo {
+                _ = try ResourceLibrary.resolve(logo, against: url)
             }
         }
     }
@@ -56,6 +63,25 @@ struct RemoteSubscription: Codable, Identifiable {
     var isDefault: Bool {
         url == ResourceLibrary.officialURL
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, url, catalog, refreshedAt, customName
+    }
+}
+
+extension RemoteSubscription {
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        url = try container.decode(URL.self, forKey: .url)
+        customName = try container.decodeIfPresent(String.self, forKey: .customName)
+        // Catalogs are replaceable. A malformed cached response must not discard subscription settings.
+        if let stored = try? container.decode(SubscriptionCatalog.self, forKey: .catalog),
+           (try? stored.validate(from: url)) != nil {
+            catalog = stored
+            refreshedAt = try? container.decode(Date.self, forKey: .refreshedAt)
+        }
+    }
 }
 
 /// Catalog identity is scoped by a locally assigned subscription ID, never by untrusted remote IDs.
@@ -70,13 +96,17 @@ final class ResourceLibrary {
     }
 
     private(set) var sources: [RemoteSubscription] = [ResourceLibrary.defaultSource]
-    private(set) var refreshing: Set<String> = []
     private(set) var installing: Set<String> = []
     private(set) var errors: [String: String] = [:]
     private(set) var storageError: String?
+    private var refreshTasks: [String: Task<Void, Never>] = [:]
     private var canSave = true
     private let directory: URL
     private let session: URLSession
+
+    var refreshing: Set<String> {
+        Set(refreshTasks.keys)
+    }
 
     init(directory: URL, session: URLSession = .shared) {
         self.directory = directory
@@ -93,7 +123,6 @@ final class ResourceLibrary {
             for source in saved {
                 guard Self.allowed(source.url),
                       source.id == Self.sourceID(for: source.url) else { throw CocoaError(.fileReadCorruptFile) }
-                try source.catalog?.validate()
             }
             sources = [saved.first(where: \.isDefault) ?? Self.defaultSource] + custom
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -190,34 +219,36 @@ final class ResourceLibrary {
 
     func refreshAll() async {
         for id in sources.map(\.id) {
+            guard !Task.isCancelled else { return }
             await refresh(id)
         }
     }
 
     func refresh(_ id: String) async {
-        guard !refreshing.contains(id), let source = sources.first(where: { $0.id == id }) else { return }
-        refreshing.insert(id)
-        defer { refreshing.remove(id) }
+        guard !Task.isCancelled else { return }
+        if let task = refreshTasks[id] {
+            await task.value
+            return
+        }
+        guard let url = sources.first(where: { $0.id == id })?.url else { return }
+        // The library owns the refresh so callers share one result, even if one stops using it.
+        let task = Task { await refreshCatalog(id, from: url) }
+        refreshTasks[id] = task
+        await task.value
+    }
+
+    private func refreshCatalog(_ id: String, from url: URL) async {
+        defer { refreshTasks[id] = nil }
         do {
-            let data = try await Self.fetch(source.url, limit: 2 * 1024 * 1024, session: session)
+            let data = try await Self.fetch(url, limit: 2 * 1024 * 1024, session: session)
             let catalog = try JSONDecoder().decode(SubscriptionCatalog.self, from: data)
-            try catalog.validate()
-            for listing in catalog.models {
-                _ = try Self.resolve(listing.package, against: source.url)
-                if let preview = listing.preview {
-                    _ = try Self.resolve(preview, against: source.url)
-                }
-                if let logo = listing.brand?.logo {
-                    _ = try Self.resolve(logo, against: source.url)
-                }
-            }
+            try catalog.validate(from: url)
             guard let index = sources.firstIndex(where: { $0.id == id }) else { return }
-            var next = sources
-            next[index].catalog = catalog
-            next[index].refreshedAt = .now
-            try persist(next)
-            sources = next
+            sources[index].catalog = catalog
+            sources[index].refreshedAt = .now
             errors[id] = nil
+            // A validated response is usable this session even when the offline snapshot cannot be saved.
+            try? persist(sources)
         } catch {
             errors[id] = error.localizedDescription
         }
@@ -229,31 +260,43 @@ final class ResourceLibrary {
         installing.insert(key)
         defer { installing.remove(key) }
         do {
-            let url = try Self.resolve(listing.package, against: source.url)
-            let data = try await Self.fetch(url, limit: 32 * 1024 * 1024, session: session)
-            guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == listing.packageSHA256
-                .lowercased() else {
-                throw RemotePackageError.invalid(L10n.tr("资源包校验失败，请刷新订阅源后重试。"))
-            }
-            let temporary = FileManager.default.temporaryDirectory
-                .appending(path: "remote-download-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            let archive = temporary.appending(path: "remote.zip")
-            try data.write(to: archive, options: .atomic)
-            let folder = try await Task.detached(priority: .userInitiated) {
-                try PackageArchive.extract(archive, to: temporary.appending(path: "expanded"))
-            }.value
-            try Task.checkCancellation()
-            let definition = try RemoteDefinition.read(folder)
-            guard definition.id == listing.id, definition.manifest.release == listing.release else {
-                throw RemotePackageError.invalid(L10n.tr("资源包与订阅目录中的型号或版本不一致。"))
-            }
-            try model.installModel(from: folder, sourceID: source.id)
+            let (verifiedListing, data) = try await verifiedPackage(listing, from: source)
+            try await model.installResourcePackage(
+                .download(data, modelID: verifiedListing.id, release: verifiedListing.release),
+                sourceID: source.id
+            )
             errors[key] = nil
         } catch {
             errors[key] = error.localizedDescription
         }
+    }
+
+    private func verifiedPackage(
+        _ listing: RemoteListing,
+        from source: RemoteSubscription
+    ) async throws -> (RemoteListing, Data) {
+        if let data = try await downloadMatchingHash(listing, from: source) {
+            return (listing, data)
+        }
+        // Older sources published successive releases at the same URL. Only retry a newer listing from this source.
+        try Task.checkCancellation()
+        await refresh(source.id)
+        try Task.checkCancellation()
+        let currentRelease = try PackageVersion(listing.release)
+        guard let fresh = sources.first(where: { $0.id == source.id })?.catalog?.models.first(where: {
+                  $0.id == listing.id
+              }), try PackageVersion(fresh.release) > currentRelease,
+              let data = try await downloadMatchingHash(fresh, from: source) else {
+            throw RemotePackageError.invalid(L10n.tr("资源包校验失败，请刷新订阅源后重试。"))
+        }
+        return (fresh, data)
+    }
+
+    private func downloadMatchingHash(_ listing: RemoteListing, from source: RemoteSubscription) async throws -> Data? {
+        let url = try Self.resolve(listing.package, against: source.url)
+        let data = try await Self.fetch(url, limit: 32 * 1024 * 1024, session: session)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return hash == listing.packageSHA256.lowercased() ? data : nil
     }
 
     func previewURL(_ listing: RemoteListing, source: RemoteSubscription) -> URL? {
@@ -267,14 +310,42 @@ final class ResourceLibrary {
     private func persist(_ value: [RemoteSubscription]) throws {
         guard canSave else { throw RemotePackageError.invalid(L10n.tr("无法读取订阅设置，原文件已保留。")) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(value)
-        guard data.count <= Self.maxPersistedBytes else {
-            throw RemotePackageError.invalid(L10n.tr("订阅目录缓存超过大小限制，请减少订阅源或目录内容。"))
-        }
+        let data = try persistedSnapshot(value)
         try data.write(to: directory.appending(path: "subscriptions.json"), options: .atomic)
         storageError = nil
+    }
+
+    private func persistedSnapshot(_ value: [RemoteSubscription]) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var records = try value.map { source in
+            try encoder.encode(RemoteSubscription(id: source.id, url: source.url, customName: source.customName))
+        }
+        var byteCount = 2 + max(0, records.count - 1) + records.reduce(0) { $0 + $1.count }
+        guard byteCount <= Self.maxPersistedBytes else {
+            throw RemotePackageError.invalid(L10n.tr("订阅源设置超过大小限制。"))
+        }
+        // Always keep every setting. Use the remaining bytes for the most recently refreshed catalogs.
+        let recent = value.indices.filter { value[$0].catalog != nil }.sorted {
+            (value[$0].refreshedAt ?? .distantPast) > (value[$1].refreshedAt ?? .distantPast)
+        }
+        for index in recent {
+            let cached = try encoder.encode(value[index])
+            let additionalBytes = cached.count - records[index].count
+            guard byteCount + additionalBytes <= Self.maxPersistedBytes else { continue }
+            records[index] = cached
+            byteCount += additionalBytes
+        }
+        var snapshot = Data(capacity: byteCount)
+        snapshot.append(UInt8(ascii: "["))
+        for (index, record) in records.enumerated() {
+            if index > 0 {
+                snapshot.append(UInt8(ascii: ","))
+            }
+            snapshot.append(record)
+        }
+        snapshot.append(UInt8(ascii: "]"))
+        return snapshot
     }
 
     nonisolated static func sourceID(for url: URL) -> String {

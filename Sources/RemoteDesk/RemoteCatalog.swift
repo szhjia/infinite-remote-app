@@ -19,6 +19,22 @@ struct RemoteCatalog {
     private var owners: [String: String] = [:]
     let directory: URL
 
+    enum InstallInput: Sendable {
+        case local(URL)
+        case download(Data, modelID: String, release: String)
+    }
+
+    struct PreparedInstallation: Sendable {
+        fileprivate let transaction: URL
+        fileprivate let staged: URL
+        fileprivate let package: RemoteDefinition.ValidatedPackage
+        fileprivate let owner: String
+
+        func discard() {
+            try? FileManager.default.removeItem(at: transaction)
+        }
+    }
+
     private struct Installation: Codable {
         let modelID: String
         let sourceID: String
@@ -50,7 +66,7 @@ struct RemoteCatalog {
         let files = FileManager.default
         guard files.fileExists(atPath: directory.path) else { return }
         do {
-            try validateStorageDirectory()
+            try Self.validateStorageDirectory(directory)
             let installed = try files.contentsOfDirectory(
                 at: directory,
                 includingPropertiesForKeys: nil,
@@ -58,7 +74,7 @@ struct RemoteCatalog {
             )
             for folder in installed.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 do {
-                    let model = try RemoteDefinition.read(folder)
+                    let model = try RemoteDefinition.readInstalled(folder)
                     guard model.id == folder.lastPathComponent else {
                         throw RemotePackageError.invalid(L10n.tr("安装文件夹与型号标识不匹配。"))
                     }
@@ -84,85 +100,118 @@ struct RemoteCatalog {
         sourceID: String? = nil,
         configuredSlotsByModel: [String: Set<String>]? = nil
     ) throws -> RemoteDefinition {
+        let prepared = try Self.prepare(.local(source), in: directory, sourceID: sourceID)
+        defer { prepared.discard() }
+        return try install(prepared, configuredSlotsByModel: configuredSlotsByModel)
+    }
+
+    static func prepare(
+        _ input: InstallInput,
+        in directory: URL,
+        sourceID: String?
+    ) throws -> PreparedInstallation {
+        try Task.checkCancellation()
         let owner = sourceID ?? "local"
         guard !owner.isEmpty, owner.count <= 1024 else { throw RemotePackageError.invalid(L10n.tr("资源包来源标识无效。")) }
         let files = FileManager.default
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
-        try validateStorageDirectory()
+        try validateStorageDirectory(directory)
         let transaction = directory.appending(path: ".install-\(UUID().uuidString)", directoryHint: .isDirectory)
         try files.createDirectory(
             at: transaction,
             withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o700]
         )
-        defer { try? files.removeItem(at: transaction) }
-        let (staged, candidate) = try stage(source, in: transaction)
+        do {
+            let staged = transaction.appending(path: "candidate", directoryHint: .isDirectory)
+            let package: RemoteDefinition.ValidatedPackage
+            switch input {
+            case let .local(source):
+                package = try stage(source, at: staged, in: transaction)
+            case let .download(data, modelID, release):
+                let archive = transaction.appending(path: "download.zip")
+                defer { try? files.removeItem(at: archive) }
+                try data.write(to: archive)
+                package = try stage(archive, at: staged, in: transaction)
+                guard package.manifest.id == modelID, package.manifest.release == release else {
+                    throw RemotePackageError.invalid(L10n.tr("资源包与订阅目录中的型号或版本不一致。"))
+                }
+            }
+            try Task.checkCancellation()
+            return PreparedInstallation(transaction: transaction, staged: staged, package: package, owner: owner)
+        } catch {
+            try? files.removeItem(at: transaction)
+            throw error
+        }
+    }
+
+    mutating func install(
+        _ prepared: PreparedInstallation,
+        configuredSlotsByModel: [String: Set<String>]?
+    ) throws -> RemoteDefinition {
+        try Self.validateStorageDirectory(directory)
+        let destination = directory.appending(path: prepared.package.manifest.id, directoryHint: .isDirectory)
+        let candidate = prepared.package.definition(in: destination)
+        let owner = prepared.owner
         try validateDeviceConflicts(candidate)
         let existing = models.first { $0.id == candidate.id }
         if let existing {
             try validateUpdate(candidate, replacing: existing, owner: owner)
         }
         try validateRetiredSlots(of: candidate, configuredSlotsByModel: configuredSlotsByModel)
-        let destination = directory.appending(path: candidate.id, directoryHint: .isDirectory)
-        let destinationExists = files.fileExists(atPath: destination.path)
+        let destinationExists = FileManager.default.fileExists(atPath: destination.path)
         guard !destinationExists || existing != nil else {
             throw RemotePackageError.invalid(L10n.tr("此型号标识已被无法读取的安装占用。"))
         }
         let metadata = Installation(modelID: candidate.id, sourceID: owner, release: candidate.manifest.release)
-        try JSONEncoder().encode(metadata).write(to: staged.appending(path: Installation.filename), options: .atomic)
-        // Re-read the private copy after all writes; never retain URLs into temporary extraction storage.
-        let verified = try RemoteDefinition.read(staged)
-        try publish(staged, to: destination, replacing: destinationExists)
-        let installed = RemoteDefinition(
-            manifest: verified.manifest,
-            layout: verified.layout,
-            inputs: verified.inputs,
-            front: destination.appending(path: verified.manifest.front),
-            artwork: verified.artwork,
-            logo: verified.logo
+        try JSONEncoder().encode(metadata).write(
+            to: prepared.staged.appending(path: Installation.filename), options: .atomic
         )
-        models.removeAll { $0.id == installed.id }
-        models.append(installed)
+        try publish(prepared.staged, to: destination, replacing: destinationExists)
+        models.removeAll { $0.id == candidate.id }
+        models.append(candidate)
         models.sort { $0.id < $1.id }
-        owners[installed.id] = owner
-        return installed
+        owners[candidate.id] = owner
+        return candidate
     }
 
-    private func validateStorageDirectory() throws {
+    private static func validateStorageDirectory(_ directory: URL) throws {
         let storage = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard storage.isDirectory == true, storage.isSymbolicLink != true else {
             throw RemotePackageError.invalid(L10n.tr("已安装型号的存储位置不是普通文件夹。"))
         }
     }
 
-    private func stage(_ source: URL, in transaction: URL) throws -> (URL, RemoteDefinition) {
+    private static func stage(
+        _ source: URL,
+        at staged: URL,
+        in transaction: URL
+    ) throws -> RemoteDefinition.ValidatedPackage {
         let sourceValues = try source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey])
         guard sourceValues.isSymbolicLink != true else {
             throw RemotePackageError.invalid(L10n.tr("资源包不支持链接文件。"))
         }
         let package: URL
+        let extracted = transaction.appending(path: "archive", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: extracted) }
         if sourceValues.isDirectory == true {
             package = source
         } else if sourceValues.isRegularFile == true {
-            package = try PackageArchive.extract(
-                source,
-                to: transaction.appending(path: "archive", directoryHint: .isDirectory)
-            )
+            package = try PackageArchive.extract(source, to: extracted)
         } else {
             throw RemotePackageError.invalid(L10n.tr("请导入型号文件夹或 ZIP 资源包。"))
         }
         // Copy only regular, package-local files to an isolated snapshot. Supplied ownership metadata is ignored.
-        let staged = transaction.appending(path: "candidate", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: false)
         try copyFiles(from: package, to: staged)
-        let candidate = try RemoteDefinition.read(staged)
-        if sourceValues.isRegularFile == true, package.lastPathComponent != candidate.id {
+        let candidate = try RemoteDefinition.validatePackage(in: staged)
+        if sourceValues.isRegularFile == true, package.lastPathComponent != candidate.manifest.id {
             throw RemotePackageError.invalid(L10n.tr("安装文件夹与型号标识不匹配。"))
         }
-        return (staged, candidate)
+        return candidate
     }
 
-    private func copyFiles(from package: URL, to staged: URL) throws {
+    private static func copyFiles(from package: URL, to staged: URL) throws {
         let entries = try FileManager.default.contentsOfDirectory(
             at: package,
             includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
@@ -171,6 +220,7 @@ struct RemoteCatalog {
         var total = 0
         var names = Set<String>()
         for entry in entries where entry.lastPathComponent != Installation.filename {
+            try Task.checkCancellation()
             let name = entry.lastPathComponent
             let normalized = name.precomposedStringWithCanonicalMapping.lowercased()
             let values = try entry.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])

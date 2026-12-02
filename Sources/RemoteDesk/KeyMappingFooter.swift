@@ -5,7 +5,7 @@ extension KeyMappingEditor {
     var mappingFooter: some View {
         let key = model.keys.first { $0.id == model.slot } ?? model.keys[0]
         let learned = model.editableRemote?.input(for: key.id)
-        let action = model.editableActions[key.id] ?? (key.id == "voice" ? model.editableVoiceFallback : nil)
+        let action = key.id == "voice" ? model.editableVoiceAction : model.editableActions[key.id]
         let detail = footerDetail(for: key, action: action, learned: learned)
         return VStack(alignment: .leading, spacing: 0) {
             if let shortcutPicker, key.actionSlots.contains(shortcutPicker.slot) {
