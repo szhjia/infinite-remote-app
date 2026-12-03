@@ -250,6 +250,7 @@ extension RemoteModel {
         copy.overriddenSlots = archive.overriddenSlots
         copy.usesModelDefaultVoice = archive.usesModelDefaultVoice
         var updated = config
+        updated.removedAppIDsByModel?[remoteDefinition.id]?.remove(target.bundleID)
         updated.agents.append(copy)
         selectProfileID(copy.id, in: &updated, target: target)
         guard save(updated) else { return false }

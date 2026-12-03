@@ -60,9 +60,8 @@ struct KeyMappingEditor: View {
                         Text(model.editingApp.displayName).font(.callout.weight(.semibold)).lineLimit(1)
                             .accessibilityIdentifier("workspace.editingApp")
                     }
-                    if let profile = model.profile {
-                        Text(profile.id == AgentProfile.defaults.id ? L10n.format("%@ · 编辑后另存", profile.name) : profile
-                            .name)
+                    if let profile = model.profile, profile.id != AgentProfile.defaults.id {
+                        Text(profile.name)
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }

@@ -71,6 +71,7 @@ struct AppTerminationTests {
         let fixture = QuitFixture()
         defer { fixture.cleanUp() }
         let model = fixture.model
+        let defaults = model.editableActions
         model.setAction(.volumeUp, for: "ok")
         try #require(model.hasConfigurationChanges)
         try await fixture.displays.toggle()
@@ -83,6 +84,7 @@ struct AppTerminationTests {
         #expect(!fixture.gate.inProgress)
         #expect(model.hasConfigurationChanges)
 
+        #expect(fixture.reopen().editableActions == defaults)
         #expect(fixture.begin(.save("Desk"), restart: true) == .terminateLater)
         #expect(try await fixture.waitForReply())
         #expect(fixture.restartAttempts == 1)
@@ -90,6 +92,9 @@ struct AppTerminationTests {
         let reopened = fixture.reopen()
         #expect(reopened.profile?.name == "Desk")
         #expect(reopened.editableActions["ok"] == .volumeUp)
+        try #require(reopened.selectProfile(AgentProfile.defaults.id))
+        #expect(reopened.editableActions == defaults)
+        #expect(reopened.profiles.contains { $0.name == "Desk" })
     }
 
     @Test func invalidNameAndWriteFailureKeepTheDraftAvailableForRetry() async throws {

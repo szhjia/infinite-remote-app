@@ -269,6 +269,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     public var activeAgentID = AgentProfile.defaults.id
     public var activeAgentIDsByModel: [String: String]?
     public var activeProfilesByApp: [String: [String: String]]?
+    public var removedAppIDsByModel: [String: Set<String>]?
     public var addedAppsByModel: [String: [AppTarget]]?
     public var defaultVoiceByModel: [String: AgentAction]?
     public var disabledDefaultVoiceModelIDs: [String]?

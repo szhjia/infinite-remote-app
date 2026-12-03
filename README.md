@@ -6,9 +6,9 @@ Control macOS and your selected applications with independently installed remote
 
 The GitHub repository is `szhjia/infinite-remote-app`.
 
-## Release v0.0.5
+## Release v0.0.6
 
-Download the DMG from [GitHub Releases](https://github.com/szhjia/infinite-remote-app/releases/tag/v0.0.5), open it, and drag Infinite Remote to Applications. The published build requires an Apple silicon Mac with macOS 14 or later. See the [release notes](RELEASE_NOTES.md) for signing details. To build a ZIP archive, run `./scripts/package-release.sh`.
+Download the DMG from [GitHub Releases](https://github.com/szhjia/infinite-remote-app/releases/tag/v0.0.6), open it, and drag Infinite Remote to Applications. The published build requires an Apple silicon Mac with macOS 14 or later. See the [release notes](RELEASE_NOTES.md) for signing details. To build a ZIP archive, run `./scripts/package-release.sh`.
 
 If your installed version supports updates, choose **Check for Updates…** from the app or status menu.
 
@@ -75,15 +75,11 @@ The lint script runs SwiftLint in strict mode and SwiftFormat in lint mode witho
 
 The format command rewrites only Swift files in `Sources` and `Tests`; review the resulting diff before building or committing.
 
-The build script produces an app bundle for the local architecture. It uses ad hoc signing by default, and macOS may request Input Monitoring and Accessibility access again after the binary changes. For repeated testing with a physical remote, inspect available identities with `security find-identity -v -p codesigning`, then build with the same Apple Development identity:
+Use `security find-identity -v -p codesigning` to find a valid identity. Set `REMOTEDESK_SIGNING_IDENTITY` or save the full name or SHA-1 fingerprint in `dist/.signing-identity`. The environment variable takes precedence. Missing and ad hoc identities stop the build.
 
-```sh
-REMOTEDESK_SIGNING_IDENTITY='Apple Development: Your Certificate Name' ./scripts/build-app.sh
-```
+To alternate with official releases, use the release team's Developer ID Application identity (`28CG45X4J3`). For independent development, use a consistent Apple Development identity. Local builds check both apps against each other's designated requirements before replacing the output. The first existing Infinite Remote app in /Applications, ~/Applications or dist is the reference. Public builds check the shipping identity independently of local installations.
 
-You can also write only the certificate fingerprint shown by `security find-identity` to `dist/.signing-identity` for later local builds. An explicitly set environment variable takes precedence.
-
-After switching to a fixed signature, grant permissions again on first launch. Later development builds should continue using the same signing identity and application identifier. See [Platform and input boundaries](docs/architecture.md).
+For an intentional migration from an incompatible build, build and verify the official version in an isolated environment, then quit and replace the old app in place without backing up the bundle. Keep settings and data. Grant access once if macOS asks. For routine updates, quit and replace the app in place without resetting privacy permissions. See [Apple TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). See [Platform and input boundaries](docs/architecture.md).
 
 ## Remote Model Packages
 

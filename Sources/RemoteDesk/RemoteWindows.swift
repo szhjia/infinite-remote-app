@@ -19,7 +19,12 @@ final class RemoteWindows: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var didDeferSetup = false
     private var firstKeyToConfigure: String?
     private(set) var workspacePage: Workspace.Page = .remote {
-        didSet { configuration?.title = workspacePage.title }
+        didSet {
+            if let configuration {
+                configuration.title = workspacePage.title
+                workspaceTitlebar?.update(for: configuration.frame.width)
+            }
+        }
     }
 
     private(set) var isWorkspaceVisible = false
@@ -229,6 +234,8 @@ extension RemoteWindows {
                 )
             )
         )
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.titleVisibility = .hidden
@@ -411,14 +418,14 @@ extension RemoteWindows {
     func windowDidChangeScreen(_ notification: Notification) {
         guard let configuration, notification.object as? NSWindow === configuration,
               remote?.parent === configuration else { return }
-        layoutRemote(nextTo: configuration, fitToScreen: true)
+        layoutRemote(nextTo: configuration)
     }
 
     func windowDidResize(_ notification: Notification) {
         guard let configuration, notification.object as? NSWindow === configuration else { return }
         workspaceTitlebar?.update(for: configuration.frame.width)
         if remote?.parent === configuration {
-            layoutRemote(nextTo: configuration, fitToScreen: false)
+            layoutRemote(nextTo: configuration)
         }
     }
 
@@ -442,7 +449,11 @@ extension RemoteWindows {
         window.title = title
         window.delegate = self
         window.isReleasedWhenClosed = false
-        window.contentViewController = NSHostingController(rootView: content)
+        if extraStyle.contains(.fullSizeContentView) {
+            window.contentView = WorkspaceHostingView(rootView: content)
+        } else {
+            window.contentViewController = NSHostingController(rootView: content)
+        }
         window.setContentSize(size)
         window.center()
         return window

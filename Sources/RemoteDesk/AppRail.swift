@@ -6,7 +6,9 @@ struct AppRail: View {
     let apps: [AppTarget]
     let selectedBundleID: String
     let activeBundleID: String?
-    let chatGPTURL: URL?
+    let installedURLs: [String: URL]
+    let hasDraft: Bool
+    let onRemove: (AppTarget) -> Void
     let onSelect: (AppTarget) -> Void
     let onAdd: () -> Void
 
@@ -24,7 +26,8 @@ struct AppRail: View {
                     ForEach(apps, id: \.bundleID) { app in
                         let selected = app.bundleID == selectedBundleID
                         let isChatGPT = app.bundleID == AppTarget.chatGPT.bundleID
-                        let url = isChatGPT ? chatGPTURL : AgentRunner.appURL(app)
+                        let url = installedURLs[app.bundleID]
+                        let removable = app.bundleID != AppTarget.finder.bundleID
                         let active = app.bundleID == activeBundleID && (!isChatGPT || url != nil)
                         Button { onSelect(app) } label: {
                             tile(title: app.displayName, isHighlighted: selected || hoveredBundleID == app.bundleID) {
@@ -45,6 +48,13 @@ struct AppRail: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            if removable {
+                                Button(L10n.tr("从列表移除"), role: .destructive) { onRemove(app) }
+                                    .disabled(selected && hasDraft)
+                                Text(selected && hasDraft ? L10n.tr("请先保存或撤销更改") : L10n.tr("保留配置，重新添加即可恢复"))
+                            }
+                        }
                         .onHover { isHovered in
                             if isHovered {
                                 hoveredBundleID = app.bundleID
@@ -55,7 +65,8 @@ struct AppRail: View {
                         .accessibilityLabel(app.displayName)
                         .accessibilityAddTraits(selected ? [.isSelected] : [])
                         .accessibilityValue(active ? L10n.tr("生效中") : "")
-                        .help(active ? "\(app.displayName) · \(L10n.tr("生效中"))" : app.displayName)
+                        .help([app.displayName, active ? L10n.tr("生效中") : nil,
+                               removable ? L10n.tr("右键可移除") : nil].compactMap(\.self).joined(separator: " · "))
                     }
                 }
                 .padding(.horizontal, 6)

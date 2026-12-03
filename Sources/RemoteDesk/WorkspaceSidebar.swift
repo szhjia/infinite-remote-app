@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct WorkspaceSidebar: View {
-    enum SidebarItem: Hashable { case setup, remote(String), library }
+    enum SidebarItem: Hashable { case setup, remote(String), library, settings }
 
     let remotes: [RemoteDefinition]
     let hasRemote: Bool
@@ -13,6 +13,8 @@ struct WorkspaceSidebar: View {
     let onSelectRemote: (String) -> Void
     let onShowSettings: () -> Void
 
+    @State private var keyboardNavigation = false
+    @Environment(\.controlActiveState) private var activeState
     private let accent = Color.accentColor
 
     var body: some View {
@@ -54,6 +56,7 @@ struct WorkspaceSidebar: View {
                         .buttonStyle(.plain)
                         .disabled(blocksModelSwitch && selectedModelID != definition.id)
                         .focused(focus, equals: item)
+                        .overlay { focusBorder(item) }
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .help(definition.manifest.name)
                     }
@@ -67,11 +70,24 @@ struct WorkspaceSidebar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .focused(focus, equals: .settings)
+                .overlay { focusBorder(.settings) }
             }
         }
+        .focusEffectDisabled()
+        .background { SidebarNavigationObserver(keyboardNavigation: $keyboardNavigation).allowsHitTesting(false) }
         .padding(12)
         .frame(maxHeight: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45), ignoresSafeAreaEdges: .top)
+    }
+
+    @ViewBuilder
+    private func focusBorder(_ item: SidebarItem) -> some View {
+        if keyboardNavigation, activeState != .inactive, focus.wrappedValue == item {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(accent, lineWidth: 2)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private func sidebarLink(_ title: String, symbol: String, destination: Workspace.Page) -> some View {
@@ -88,6 +104,7 @@ struct WorkspaceSidebar: View {
         }
         .buttonStyle(.plain)
         .focused(focus, equals: item)
+        .overlay { focusBorder(item) }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -105,4 +122,42 @@ struct WorkspaceBrand: View {
         }
         .fixedSize()
     }
+}
+
+struct WorkspaceSidebarMaterial: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            Color(nsColor: .windowBackgroundColor)
+        } else {
+            ZStack {
+                SidebarBackdrop()
+                if #available(macOS 26.0, *) {
+                    Color.clear.glassEffect(.clear, in: Rectangle())
+                }
+                LinearGradient(
+                    colors: [.blue.opacity(0.22), .cyan.opacity(0.10), .indigo.opacity(0.16),
+                             .blue.opacity(0.12), .indigo.opacity(0.21)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .opacity(colorScheme == .dark ? 0.55 : 1)
+            }
+        }
+    }
+}
+
+/// Sample behind the window, including beneath the native titlebar buttons.
+private struct SidebarBackdrop: NSViewRepresentable {
+    func makeNSView(context _: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_: NSVisualEffectView, context _: Context) {}
 }

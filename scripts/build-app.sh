@@ -5,7 +5,10 @@ signing_identity="${REMOTEDESK_SIGNING_IDENTITY:-}"
 if [[ -z "$signing_identity" && -f dist/.signing-identity ]]; then
     signing_identity=$(<dist/.signing-identity)
 fi
-signing_identity="${signing_identity:--}"
+if [[ -z "$signing_identity" || "$signing_identity" == "-" ]]; then
+    echo 'Set REMOTEDESK_SIGNING_IDENTITY or dist/.signing-identity to a stable Apple signing identity. Ad hoc builds cannot preserve privacy grants.' >&2
+    exit 1
+fi
 set --
 if [[ -n "${REMOTEDESK_SOURCE_COMMIT:-}" ]]; then
     [[ "$REMOTEDESK_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { printf 'Invalid source commit.\n' >&2; exit 1; }
@@ -40,9 +43,9 @@ for locale in en zh-Hans; do
     install -m 644 "Sources/RemoteDesk/Resources/Localization/$locale.lproj/InfoPlist.strings" "$staged_app/Contents/Resources/$locale.lproj/InfoPlist.strings"
 done
 signing_options=(--force --sign "$signing_identity")
-if [[ "$signing_identity" == "-" ]]; then
-    printf '%s\n' 'Using ad hoc signing. Set REMOTEDESK_SIGNING_IDENTITY to keep macOS privacy permissions across rebuilds.' >&2
-elif [[ "$signing_identity" == 'Developer ID Application:'* ]]; then
+# Fingerprints also select Developer ID certificates.
+if [[ "$signing_identity" == 'Developer ID Application:'* ]] ||
+   security find-identity -v -p codesigning | awk -v fingerprint="$signing_identity" '$2 == toupper(fingerprint) && /"Developer ID Application:/ { found=1 } END { exit !found }'; then
     signing_options+=(--options runtime --timestamp)
 fi
 sparkle_version="$sparkle/Versions/Current"
@@ -51,7 +54,16 @@ for component in "$sparkle_version"/XPCServices/*.xpc "$sparkle_version/Autoupda
 done
 codesign "${signing_options[@]}" "$sparkle"
 codesign "${signing_options[@]}" "$staged_app"
-codesign --verify --deep --strict "$staged_app"
+reference=""
+if [[ -z "${REMOTEDESK_SOURCE_COMMIT:-}" ]]; then
+    for previous in "/Applications/Infinite Remote.app" "$HOME/Applications/Infinite Remote.app" "$app"; do
+        if [[ -e "$previous" ]]; then
+            reference="$previous"
+            break
+        fi
+    done
+fi
+bash scripts/verify-app-identity.sh "$staged_app" "$reference"
 /usr/bin/plutil -lint "$staged_app/Contents/Info.plist"
 
 # Keep the current bundle in place until the verified replacement is ready.

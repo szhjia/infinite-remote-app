@@ -8,7 +8,6 @@ struct DeviceStage: View {
     let showPermissions: () -> Void
 
     @State private var showsCapabilities = false
-    private let accent = Color.accentColor
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,9 +18,7 @@ struct DeviceStage: View {
             }
         }
         .frame(minWidth: contentWidth, maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            RadialGradient(colors: [accent.opacity(0.09), .clear], center: .center, startRadius: 12, endRadius: 240)
-        }
+        .background(Color(nsColor: .controlBackgroundColor))
     }
 
     private var artworkArea: some View {

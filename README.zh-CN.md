@@ -6,9 +6,9 @@
 
 GitHub 仓库为 `szhjia/infinite-remote-app`。
 
-## v0.0.5 版本
+## v0.0.6 版本
 
-从 [GitHub Releases](https://github.com/szhjia/infinite-remote-app/releases/tag/v0.0.5) 下载 DMG，打开后把无限遥控器拖进「应用程序」。安装包适用于运行 macOS 14 或更高版本的 Apple 芯片 Mac。签名详见[发布说明](RELEASE_NOTES.md)。运行 `./scripts/package-release.sh` 可生成 ZIP 归档。
+从 [GitHub Releases](https://github.com/szhjia/infinite-remote-app/releases/tag/v0.0.6) 下载 DMG，打开后把无限遥控器拖进「应用程序」。安装包适用于运行 macOS 14 或更高版本的 Apple 芯片 Mac。签名详见[发布说明](RELEASE_NOTES.md)。运行 `./scripts/package-release.sh` 可生成 ZIP 归档。
 
 已安装带更新功能的版本时，可在应用菜单或状态栏菜单选择「检查更新…」。
 
@@ -75,15 +75,11 @@ brew bundle
 
 格式化命令只会改写 `Sources` 和 `Tests` 中的 Swift 文件；构建或提交前请检查产生的差异。
 
-构建脚本生成本机架构的应用包。默认使用临时签名，二进制变动后 macOS 可能会重新要求输入监控和辅助功能授权。需要反复调试实体遥控器时，可先用 `security find-identity -v -p codesigning` 查看钥匙串里的签名身份，再用同一个 Apple Development 身份构建：
+用 `security find-identity -v -p codesigning` 查询有效身份。将完整名称或 SHA-1 指纹写入 `dist/.signing-identity`，也可以设置优先级更高的环境变量 `REMOTEDESK_SIGNING_IDENTITY`。缺少身份或使用临时签名时，构建会停止。
 
-```sh
-REMOTEDESK_SIGNING_IDENTITY='Apple Development: 你的证书名称' ./scripts/build-app.sh
-```
+要与正式版交替使用，请使用发布团队（`28CG45X4J3`）的 Developer ID Application 身份。独立开发可以固定使用同一个 Apple Development 身份。本地构建依次查找 /Applications、~/Applications、dist 中的 Infinite Remote.app，以找到的第一份为准。新旧应用必须都能满足对方的签名身份要求，才会替换构建产物。公开发布单独校验正式签名身份，不依赖本机安装状态。
 
-也可以把 `security find-identity` 显示的证书指纹单独写入 `dist/.signing-identity`，供本机后续构建使用。显式设置的环境变量优先。
-
-换用固定签名后，首次运行时重新授权。后续开发构建继续使用同一签名身份和应用标识。[平台与输入边界](docs/architecture.md)。
+有意从不兼容的旧签名迁移时，请在独立环境构建并验证正式版，再退出旧版并原位替换，不备份旧应用包。保留设置和数据，按系统提示重新授权一次。日常更新只需退出并原位替换应用，不要重置隐私权限。详见 [Apple TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) 和[平台与输入边界](docs/architecture.md)。
 
 ## 遥控器型号包
 

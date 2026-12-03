@@ -3,6 +3,13 @@ import CoreGraphics
 enum DeviceGuideTarget: Hashable {
     case key(String)
     case capability(String)
+
+    static func highlighted(slot: String, inspection: Self?) -> Self {
+        if case let .capability(id) = inspection {
+            return .capability(id)
+        }
+        return .key(slot)
+    }
 }
 
 struct DeviceArtworkAnnotation: Identifiable {

@@ -21,6 +21,12 @@ For macOS delivery, follow the [Infinite Remote release skill](.agents/skills/in
 
 Keep only one Infinite Remote instance running for local previews. Before opening a newly built app, identify any running copies by their bundle paths, quit the older copies normally, and verify that only the latest build is running after launch. If the latest build is already running, bring it forward instead of opening another copy. Debug builds enforce one running instance per macOS user, including launches from different build paths.
 
+## Local installation and updates
+
+- Except for isolated development and debugging, install, reinstall and update only builds signed with Developer ID Application for team `28CG45X4J3` and bundle ID `com.xahacktech.infinite-remote`. Never replace the daily-use installation with a development build.
+- Before installation, run `bash scripts/verify-app-identity.sh --official "$candidate" "$installed"` with the two bundle paths. Omit the installed path for a first installation. Stop on failure. Quit normally, replace in place, then verify the installed signature and launch.
+- Do not back up or retain the old application bundle. Preserve user documents, settings, application data and privacy grants. Never run a first-run reset or `tccutil reset` during routine installation or updates.
+
 For repeated hardware testing, use a consistent `REMOTEDESK_SIGNING_IDENTITY` to retain macOS privacy grants across rebuilds. HID listening requires Input Monitoring. System shortcuts and accessibility-driven actions require Accessibility access.
 
 ## Coding Style

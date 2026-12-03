@@ -68,3 +68,10 @@ func croppedArtworkRendersEvenWhenMostOfThePNGIsOutsideTheVisibleArea() throws {
     let center = try #require(pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2))
     #expect(center.alphaComponent > 0.9)
 }
+
+@Test func guideHighlightTracksTheEditorExceptDuringCapabilityInspection() {
+    #expect(DeviceGuideTarget.highlighted(slot: "ok", inspection: nil) == .key("ok"))
+    #expect(DeviceGuideTarget.highlighted(slot: "left", inspection: .key("ok")) == .key("left"))
+    #expect(DeviceGuideTarget.highlighted(slot: "left", inspection: .capability("nfc")) == .capability("nfc"))
+    #expect(DeviceGuideTarget.highlighted(slot: "left", inspection: nil) == .key("left"))
+}

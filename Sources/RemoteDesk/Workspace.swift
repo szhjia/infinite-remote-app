@@ -80,7 +80,15 @@ struct Workspace: View {
             HStack(spacing: 0) {
                 if columns.showsSidebar {
                     sidebar.frame(width: layout.sidebarWidth)
-                    Divider().frame(width: WorkspaceLayout.dividerWidth).ignoresSafeArea(edges: .top)
+                        .background {
+                            WorkspaceSidebarMaterial()
+                                .ignoresSafeArea(edges: .top)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    Divider().frame(width: WorkspaceLayout.dividerWidth)
+                        .background(Color(nsColor: .controlBackgroundColor))
+                        .ignoresSafeArea(edges: .top)
                 }
                 VStack(spacing: 0) {
                     Divider()
@@ -109,6 +117,9 @@ struct Workspace: View {
                         emptyWorkspace
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color(nsColor: .controlBackgroundColor).ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false))
             }
             .onChange(of: columns) { _, columns in
                 if columns.showsSidebar {
@@ -120,10 +131,8 @@ struct Workspace: View {
             }
         }
         .frame(minWidth: layout.minimumSize.width)
-        .background(Color(nsColor: .windowBackgroundColor), ignoresSafeAreaEdges: .top)
         .onDisappear { model.cancelLearning() }
         .onChange(of: sidebarFocus) { _, focus in
-            // Let the workbench open with window-level focus instead of a highlighted row.
             guard focus != nil, !showsNavigation,
                   Self.focusWasAssignedAutomatically(currentEventType: NSApp.currentEvent?.type) else { return }
             sidebarFocus = nil

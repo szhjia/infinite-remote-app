@@ -383,7 +383,6 @@
 "开始设置" = "Get Started";
 "设置权限" = "Set Up Permissions";
 "测试按键" = "Test Buttons";
-"%@ · 编辑后另存" = "%@ · Save edits as a copy";
 "不支持" = "Not supported";
 "%@ · %@ · 不支持" = "%@ · %@ · Not supported";
 "未保存的更改" = "Unsaved changes";
@@ -650,3 +649,7 @@
 "当前应用显示正在听写，但系统听写服务尚未启动。请在输入框使用一次系统听写快捷键。" = "The app shows Dictation is active, but the system dictation service is not running. Use your macOS Dictation shortcut once in the text field.";
 "macOS 正在听写。" = "macOS Dictation is already active.";
 "已请求 macOS 听写。" = "Requested macOS Dictation.";
+"从列表移除" = "Remove from List";
+"请先保存或撤销更改" = "Save or revert changes first";
+"保留配置，重新添加即可恢复" = "Add again to restore saved profiles";
+"右键可移除" = "Right-click to remove";

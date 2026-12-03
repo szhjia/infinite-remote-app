@@ -16,10 +16,10 @@ struct DeviceWorkspace: View {
     let onAddApp: () -> Void
     let onEditorCommand: (KeyMappingEditor.Command) -> Void
 
-    @State private var chatGPTURL: URL?
+    @State private var installedURLs: [String: URL] = [:]
 
     private var chatGPTIsMissing: Bool {
-        model.editingApp.bundleID == AppTarget.chatGPT.bundleID && chatGPTURL == nil
+        model.editingApp.bundleID == AppTarget.chatGPT.bundleID && installedURLs[AppTarget.chatGPT.bundleID] == nil
     }
 
     var body: some View {
@@ -42,9 +42,15 @@ struct DeviceWorkspace: View {
             }
             .frame(width: width, height: min(640, max(420, availableSize.height - 40)))
         }
-        .onAppear(perform: refreshChatGPTInstallation)
+        .onAppear(perform: refreshInstallations)
+        .onChange(of: model.apps) { _, _ in refreshInstallations() }
+        .onChange(of: model.hasConfigurationChanges) { _, changed in
+            if !changed, installedURLs[model.editingApp.bundleID] == nil {
+                refreshInstallations()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshChatGPTInstallation()
+            refreshInstallations()
         }
     }
 
@@ -66,10 +72,12 @@ struct DeviceWorkspace: View {
             }
             HStack(spacing: 0) {
                 AppRail(
-                    apps: model.apps,
+                    apps: model.railApps(installed: Set(installedURLs.keys)),
                     selectedBundleID: model.editingApp.bundleID,
                     activeBundleID: model.activeBundleID,
-                    chatGPTURL: chatGPTURL,
+                    installedURLs: installedURLs,
+                    hasDraft: model.hasConfigurationChanges,
+                    onRemove: { model.removeApp($0) },
                     onSelect: onSelectApp,
                     onAdd: onAddApp
                 )
@@ -104,8 +112,20 @@ struct DeviceWorkspace: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func refreshChatGPTInstallation() {
-        chatGPTURL = AgentRunner.appURL(.chatGPT)
+    private func refreshInstallations() {
+        var urls: [String: URL] = [:]
+        for app in model.apps {
+            guard let url = AgentRunner.appURL(app),
+                  FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Info.plist").path),
+                  !url.pathComponents.contains(".Trash"), !url.pathComponents.contains(".Trashes"),
+                  Bundle(url: url)?.bundleIdentifier == app.bundleID else { continue }
+            urls[app.bundleID] = url
+        }
+        installedURLs = urls
+        let selected = model.editingApp.bundleID
+        if selected != AppTarget.chatGPT.bundleID, urls[selected] == nil, !model.hasConfigurationChanges {
+            model.selectEditingApp(.finder)
+        }
     }
 
     private func locateKey(_ id: String) {

@@ -20,9 +20,41 @@ extension RemoteModel {
         let builtins = BuiltinAppMapping.all.compactMap { mapping in
             slots.isDisjoint(with: mapping.actions.keys) ? nil : mapping.target
         }
-        var ids: Set<String> = []
+        var ids = config.removedAppIDsByModel?[modelID] ?? []
+        ids.remove(AppTarget.finder.bundleID)
         return ([.finder, .chatGPT] + saved + [definition.manifest.target].compactMap(\.self) + legacy + builtins)
             .filter { ids.insert($0.bundleID).inserted }
+    }
+
+    /// Installation affects presentation only. Keep offline profiles and avoid
+    /// querying Launch Services on the input routing path.
+    func railApps(installed: Set<String>) -> [AppTarget] {
+        apps.filter {
+            installed.contains($0.bundleID) || $0.bundleID == editingBundleID
+                || $0.bundleID == AppTarget.finder.bundleID || $0.bundleID == AppTarget.chatGPT.bundleID
+        }
+    }
+
+    @discardableResult
+    func removeApp(_ app: AppTarget) -> Bool {
+        let id = app.bundleID
+        let selected = editingApp.bundleID == id
+        guard id != AppTarget.finder.bundleID, apps.contains(where: { $0.bundleID == id }),
+              !selected || !hasConfigurationChanges else { return false }
+        var updated = config
+        let modelID = remoteDefinition.id
+        updated.addedAppsByModel?[modelID]?.removeAll { $0.bundleID == id }
+        var removed = updated.removedAppIDsByModel ?? [:]
+        removed[modelID, default: []].insert(id)
+        updated.removedAppIDsByModel = removed
+        guard save(updated) else { return false }
+        if selected {
+            discardConfigurationChanges()
+            editingBundleID = AppTarget.finder.bundleID
+        }
+        cancelGestures()
+        cancelDictation()
+        return true
     }
 
     var editingApp: AppTarget {
@@ -45,6 +77,7 @@ extension RemoteModel {
         guard discardingDraft || !hasConfigurationChanges else { return false }
         if !apps.contains(where: { $0.bundleID == app.bundleID }) {
             var updated = config
+            updated.removedAppIDsByModel?[remoteDefinition.id]?.remove(app.bundleID)
             var saved = updated.addedAppsByModel ?? [:]
             saved[remoteDefinition.id, default: []].append(app)
             updated.addedAppsByModel = saved

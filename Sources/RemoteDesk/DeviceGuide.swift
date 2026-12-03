@@ -5,8 +5,12 @@ struct DeviceArtworkGuide: View {
     @Binding var selection: DeviceGuideTarget?
     let locateKey: (String) -> Void
 
+    private var highlightedTarget: DeviceGuideTarget {
+        DeviceGuideTarget.highlighted(slot: model.slot, inspection: selection)
+    }
+
     private var selectedKey: String? {
-        if case let .key(id) = selection {
+        if case let .key(id) = highlightedTarget {
             id
         } else {
             nil
@@ -33,7 +37,7 @@ struct DeviceArtworkGuide: View {
                             if let press = model.hardwarePress, press.key == key {
                                 return press.phase.indicatorColor.opacity(0.55)
                             }
-                            return selectedKey == key ? Color.accentColor.opacity(0.32) : .clear
+                            return .clear
                         },
                         help: { L10n.format("%@ · 定位", $0.name) },
                         activate: { activate(.key($0)) },
@@ -42,9 +46,11 @@ struct DeviceArtworkGuide: View {
                         inspectCapability: { activate(.capability($0)) }
                     )
                     .frame(width: layout.artwork.width, height: layout.artwork.height)
+                    .compositingGroup()
+                    .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
                     .position(x: layout.artwork.midX, y: layout.artwork.midY)
 
-                    DeviceGuideLeaders(callouts: layout.callouts, selection: selection)
+                    DeviceGuideLeaders(callouts: layout.callouts, selection: highlightedTarget)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
 
@@ -71,7 +77,7 @@ struct DeviceArtworkGuide: View {
 
     private func label(_ callout: DeviceGuideLayout.Callout) -> some View {
         let annotation = callout.annotation
-        let selected = selection == annotation.id
+        let selected = highlightedTarget == annotation.id
         let shape = RoundedRectangle(cornerRadius: 7)
         return Button { activate(annotation.id) } label: {
             Label(annotation.name, systemImage: annotation.symbol)
@@ -85,7 +91,10 @@ struct DeviceArtworkGuide: View {
                     in: shape
                 )
                 .overlay {
-                    shape.strokeBorder(selected ? Color.accentColor.opacity(0.27) : Color.primary.opacity(0.10))
+                    shape.strokeBorder(
+                        selected ? Color.accentColor.opacity(0.48) : Color.primary.opacity(0.16),
+                        lineWidth: 0.8
+                    )
                 }
                 .contentShape(shape)
         }

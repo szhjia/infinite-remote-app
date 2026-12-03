@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor
 struct WorkspaceTitlebar {
     private let layout: WorkspaceLayout
-    private let titleLeading: NSLayoutConstraint
+    private let surface: WorkspaceTitleSurface
     private let compactLeading: CGFloat
 
     init?(window: NSWindow, windows: RemoteWindows, layout: WorkspaceLayout) {
@@ -14,25 +14,108 @@ struct WorkspaceTitlebar {
         self.layout = layout
         compactLeading = windowButton.frame.maxX + 16
 
-        let controls = NSHostingView(rootView: WorkspaceRemoteControls(windows: windows))
+        surface = Self.installDragSurface(in: titlebar)
+        let controls = TitlebarHostingView(rootView: WorkspaceRemoteControls(windows: windows))
+        controls.interactiveTrailingWidth = RemoteModelButton.width
         controls.translatesAutoresizingMaskIntoConstraints = false
         titlebar.addSubview(controls)
 
-        let title = NSHostingView(rootView: WorkspaceTitle(windows: windows))
-        title.translatesAutoresizingMaskIntoConstraints = false
-        titlebar.addSubview(title)
-        titleLeading = title.leadingAnchor.constraint(equalTo: titlebar.leadingAnchor)
         update(for: window.frame.width)
         NSLayoutConstraint.activate([
-            titleLeading,
-            title.centerYAnchor.constraint(equalTo: windowButton.centerYAnchor),
             controls.trailingAnchor.constraint(equalTo: titlebar.trailingAnchor, constant: -15),
             controls.centerYAnchor.constraint(equalTo: windowButton.centerYAnchor)
         ])
     }
 
+    /// Keep hit testing in the native titlebar responder chain when full-size SwiftUI
+    /// content extends behind it. Interactive controls stay above this surface.
+    static func installDragSurface(in titlebar: NSView) -> WorkspaceTitleSurface {
+        let surface = WorkspaceTitleSurface(frame: titlebar.bounds)
+        surface.autoresizingMask = [.width, .height]
+        titlebar.addSubview(surface, positioned: .below, relativeTo: nil)
+        return surface
+    }
+
     func update(for width: CGFloat) {
-        titleLeading.constant = layout.columns(for: width).showsSidebar ? layout.sidebarWidth + 25 : compactLeading
+        surface.titleLeading = layout.columns(for: width).showsSidebar ? layout.sidebarWidth + 25 : compactLeading
+        surface.needsDisplay = true
+    }
+}
+
+/// Draw the window's accessible title on the drag surface itself so no label
+/// introduces a separate event region above the titlebar.
+final class WorkspaceTitleSurface: NSView {
+    var titleLeading: CGFloat = 0
+
+    /// Implicit background dragging on a transparent titlebar lets AppKit
+    /// reposition the window mid-drag as its screen changes. Give WindowServer
+    /// the original mouse-down event exactly once to preserve the grab point.
+    override var mouseDownCanMoveWindow: Bool {
+        false
+    }
+
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
+        true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        guard event.clickCount == 2 else {
+            window.performDrag(with: event)
+            return
+        }
+        let defaults = UserDefaults.standard
+        switch Self.doubleClickAction(
+            preference: defaults.string(forKey: "AppleActionOnDoubleClick"),
+            legacyMinimize: defaults.bool(forKey: "AppleMiniaturizeOnDoubleClick")
+        ) {
+        case .zoom: window.performZoom(nil)
+        case .minimize: window.performMiniaturize(nil)
+        case .none: break
+        }
+    }
+
+    enum DoubleClickAction { case zoom, minimize, none }
+
+    /// The workspace has no smaller preferred zoom size, so zoom also fills
+    /// the available desktop and restores the previous frame on the next click.
+    static func doubleClickAction(preference: String?, legacyMinimize: Bool) -> DoubleClickAction {
+        switch preference {
+        case "Minimize": .minimize
+        case "None": .none
+        case nil: legacyMinimize ? .minimize : .zoom
+        default: .zoom
+        }
+    }
+
+    override func draw(_: NSRect) {
+        guard let window else { return }
+        let title = NSAttributedString(string: window.title, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .medium),
+            .foregroundColor: NSColor.secondaryLabelColor
+        ])
+        let center = window.standardWindowButton(.zoomButton).map { convert($0.bounds, from: $0).midY } ?? bounds.midY
+        title.draw(at: NSPoint(x: titleLeading, y: center - title.size().height / 2))
+    }
+}
+
+/// Extend the background under the titlebar without claiming its mouse events.
+final class WorkspaceHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let window, let superview, superview.convert(point, to: nil).y >= window.contentLayoutRect.maxY {
+            return nil
+        }
+        return super.hitTest(point)
+    }
+}
+
+final class TitlebarHostingView<Content: View>: NSHostingView<Content> {
+    var interactiveTrailingWidth: CGFloat = 0
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard interactiveTrailingWidth > 0,
+              convert(point, from: superview).x >= bounds.maxX - interactiveTrailingWidth else { return nil }
+        return super.hitTest(point)
     }
 }
 
@@ -66,18 +149,8 @@ private struct WorkspaceRemoteControls: View {
     }
 }
 
-private struct WorkspaceTitle: View {
-    unowned let windows: RemoteWindows
-
-    var body: some View {
-        Text(windows.workspacePage.title)
-            .font(.callout.weight(.medium))
-            .foregroundStyle(.secondary)
-            .fixedSize()
-    }
-}
-
 struct RemoteModelButton: View {
+    static let width: CGFloat = 28
     unowned let windows: RemoteWindows
 
     var body: some View {
@@ -86,7 +159,7 @@ struct RemoteModelButton: View {
         Button(action: windows.toggleRemoteModel) {
             RemoteControlIcon()
                 .foregroundStyle(visible ? Color.accentColor : .secondary)
-                .frame(width: 28, height: 26)
+                .frame(width: Self.width, height: 26)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
